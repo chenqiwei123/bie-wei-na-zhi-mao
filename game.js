@@ -3017,16 +3017,16 @@ function drawRank(dt){
   ctx.font="24px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.fillStyle=P.ink; ctx.fillText("★",W/2,57);
   ctx.restore();
-  sticker("好友排行榜",W/2,104,Math.min(W*.10,34),P.orange);
+  sticker("好友排行榜",W/2,126,Math.min(W*.10,34),P.orange);
   ctx.save();
   ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.font="700 12px "+FONT;
   ctx.fillStyle="rgba(36,28,24,.55)";
-  ctx.fillText("抢到的鱼越多，名次越前（好友榜）",W/2,124);
+  ctx.fillText("抢到的鱼越多，名次越前（好友榜）",W/2,158);
   ctx.restore();
 
   /* 我的成绩（置顶，本地数据，永远准） */
   const r=saveRecText();
-  const cw=W-28, cx=14, cy=152, chh=64;
+  const cw=W-28, cx=14, cy=180, chh=64;
   uiCard(cx,cy,cw,chh);
   drawCatChip(cx+38,cy+chh/2,save.catSkin);
   ctx.save();
