@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>别喂那只猫 · 水面抢鱼</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#F7EBD6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="别喂那只猫">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#F7EBD6;overflow:hidden;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    touch-action:none;overscroll-behavior:none;}
+  #game{display:block;width:100vw;height:100vh;touch-action:none;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script>
+/* ---------- 浏览器端 wx 兼容层：让同一份 game.js 直接跑在网页里 ---------- */
+(function(){
+  var cv = document.getElementById("game");
+  var touchCb = null;
+
+  function fire(x, y){
+    if(!touchCb) return;
+    touchCb({ touches:[{ clientX:x, clientY:y }] });
+  }  function bind(){
+    cv.addEventListener("touchstart", function(e){
+      e.preventDefault();
+      var t = e.touches[0] || e.changedTouches[0];
+      if(t) fire(t.clientX, t.clientY);
+    }, { passive:false });
+    cv.addEventListener("mousedown", function(e){
+      fire(e.clientX, e.clientY);
+    });
+    cv.addEventListener("click", function(e){ e.preventDefault(); });
+    document.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+  }
+  bind();
+
+  function wrapAudio(){
+    var el = new Audio();
+    var api = {
+      play: function(){ var p = el.play(); if(p && p.catch) p.catch(function(){}); },
+      pause: function(){ el.pause(); },
+      stop: function(){ try{ el.pause(); el.currentTime = 0; }catch(e){} },
+      destroy: function(){ try{ el.pause(); }catch(e){} },
+      seek: function(t){ try{ el.currentTime = t; }catch(e){} },
+      onEnded: function(cb){ el.addEventListener("ended", cb); },
+      onError: function(cb){ el.addEventListener("error", cb); },
+      onCanplay: function(cb){ el.addEventListener("canplay", cb); },
+      offEnded: function(){}, offError: function(){}, offCanplay: function(){}
+    };
+    Object.defineProperty(api, "src", {
+      get: function(){ return el.src; },
+      set: function(v){ el.src = v; }
+    });
+    Object.defineProperty(api, "loop", { get:function(){return el.loop;}, set:function(v){ el.loop=v; } });
+    Object.defineProperty(api, "volume", { get:function(){return el.volume;}, set:function(v){ el.volume=v; } });
+    return api;
+  }
+
+  window.wx = {
+    __web: true,
+    createCanvas: function(){ return cv; },
+    getSystemInfoSync: function(){
+      var r = cv.getBoundingClientRect();
+      return {
+        windowWidth: Math.round(r.width) || window.innerWidth,
+        windowHeight: Math.round(r.height) || window.innerHeight,
+        pixelRatio: window.devicePixelRatio || 1,
+        platform: "web"
+      };
+    },
+    onTouchStart: function(cb){ touchCb = cb; },
+    getStorageSync: function(k){
+      try { return localStorage.getItem(k); } catch(e){ return null; }
+    },
+    setStorageSync: function(k, v){
+      try { localStorage.setItem(k, v); } catch(e){}
+    },
+    createInnerAudioContext: function(){ return wrapAudio(); },
+    createWebAudioContext: function(){
+      var AC = window.AudioContext || window.webkitAudioContext;
+      return AC ? new AC() : null;
+    },
+    shareAppMessage: function(o){
+      var text = (o && o.title) || "别喂那只猫 · 水面抢鱼";
+      if(navigator.share){ navigator.share({ title:text, text:text, url:location.href }).catch(function(){}); }
+      else if(navigator.clipboard){ navigator.clipboard.writeText(location.href); }
+    },
+    onShareAppMessage: function(){},
+    showShareMenu: function(){},
+    setInnerAudioOption: function(){}
+  };
+
+  /* 首次触摸解锁 WebAudio（iOS 要求用户手势后才能出声） */
+  function unlock(){
+    try{
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if(AC){ var a = new AC(); if(a.state === "suspended") a.resume(); }
+    }catch(e){}
+    document.removeEventListener("touchstart", unlock);
+    document.removeEventListener("mousedown", unlock);
+  }
+  document.addEventListener("touchstart", unlock, { once:true });
+  document.addEventListener("mousedown", unlock, { once:true });
+
+  if("serviceWorker" in navigator){
+    window.addEventListener("load", function(){
+      navigator.serviceWorker.register("sw.js").catch(function(){});
+    });
+  }
+
+  /* 首屏把画布尺寸对齐到真实窗口（脚本执行时窗口可能还没定尺寸） */
+  window.addEventListener("load", function(){
+    if(window.__webRelayout) window.__webRelayout();
+  });
+  setTimeout(function(){ if(window.__webRelayout) window.__webRelayout(); }, 60);
+})();
+</script>
+
+<script src="game.js"></script>
+</body>
+</html>
