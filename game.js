@@ -111,8 +111,28 @@ const WX = (function(){
   return F;
 })();
 
-const SYS = (WX && WX.getSystemInfoSync) ? WX.getSystemInfoSync()
-  : (typeof window !== "undefined" && window.innerWidth)
+/* ---------- 壳内原生能力（iOS Capacitor）：浏览器和小游戏里全部静默降级 ---------- */
+const Native = (function(){
+  const win = (typeof window !== "undefined") ? window : null;
+  const cap = win && win.Capacitor;
+  const on = !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
+  function call(name, method, args){
+    try{
+      const p = cap.Plugins && cap.Plugins[name];
+      if(!p || typeof p[method] !== "function") return;
+      const r = p[method](args || {});
+      if(r && r.catch) r.catch(function(){});
+    }catch(e){}
+  }
+  return {
+    on: on,
+    tap(kind){ if(!on) return; call("Haptics", "impact", { style: kind === "heavy" ? "HEAVY" : (kind === "light" ? "LIGHT" : "MEDIUM") }); },
+    gcSubmit(score){ if(!on) return; call("GameCenter", "submitScore", { score: score | 0, leaderboardId: "bfmcat_catches" }); },
+    gcShow(){ if(!on) return; call("GameCenter", "showLeaderboard", { leaderboardId: "bfmcat_catches" }); }
+  };
+})();
+
+const SYS = (WX && WX.getSystemInfoSync) ? WX.getSystemInfoSync()  : (typeof window !== "undefined" && window.innerWidth)
     ? { windowWidth:window.innerWidth, windowHeight:window.innerHeight, pixelRatio:window.devicePixelRatio||1 }
     : { windowWidth:375, windowHeight:812, pixelRatio:2 };
 const cv = (WX && WX.createCanvas) ? WX.createCanvas()
@@ -1868,6 +1888,7 @@ function catchFish(f,crit){
   if(Game.combo>(save.bestCombo||0)) save.bestCombo=Game.combo;
   Game.shake=Math.min(Game.shake+(crit?.55:.10),.7);
   spawnSpark(fx,fy,crit?18:9,crit?P.red:P.gold);
+  Native.tap(crit?"heavy":"medium");
   if(crit){
     floatText(fx,fy-f.r*2.4,"挣脱！+2","#E2543F",23);
     Sfx.tugWin(); setMood("shock",1.2);
@@ -1887,6 +1908,7 @@ function startle(f){
   if(f.scared>0){ Sfx.whiff(); return; }
   f.scared=1.6;
   Sfx.startle(); setMood("alert",.45);
+  Native.tap("light");
   spawnSplash(f.x,L.waterY,6);
   floatText(f.x,f.y-f.r*1.7,"跑了！","#BF5227",16);
   if(Game.hintT>0){ Game.hintMsg="水里的鱼不能点，等它跳出来"; Game.hintMsgT=1.6; }
@@ -1997,6 +2019,7 @@ function finishPerform(){
   persist();
   Game.resStars=stars;
   uploadScore();
+  Native.gcSubmit(save.catches||0);
   Sfx.step();
 }
 
@@ -2004,6 +2027,7 @@ function endMatch(reason){
   if(Game.mode!=="play") return;
   Game.mode="over"; Game.overReason=reason; Game.tug=null;
   Scene="over";
+  Native.gcSubmit(save.catches||0);
   Sfx.fail(); setMood("smug",2);
 }
 
@@ -3039,9 +3063,10 @@ function drawRank(dt){
   else{
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="700 13px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-    ctx.fillText(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版没有好友榜":"排行榜要在微信里打开")),x+w/2,y+h/2-10);
+    ctx.fillText(Native.on?"点这里打开 Game Center 排行榜":(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版没有好友榜":"排行榜要在微信里打开"))),x+w/2,y+h/2-10);
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.35)";
-    ctx.fillText("好友玩过之后这里就有名次了",x+w/2,y+h/2+12);
+    ctx.fillText(Native.on?"好友榜由 Apple Game Center 提供":"好友玩过之后这里就有名次了",x+w/2,y+h/2+12);
+    if(Native.on) HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); Native.gcShow(); }});
   }
   ctx.restore();
   ctx.beginPath(); rr(ctx,x,y,w,h,18);
