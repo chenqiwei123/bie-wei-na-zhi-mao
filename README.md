@@ -116,6 +116,20 @@ Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.1.6.zip -
 
 截图工具：`node tools/serve.mjs 8125 "C:\绝对路径\bie-wei-na-zhi-mao"` 后开 `http://127.0.0.1:8125/tools/shot-harness.html?lv=1&pose=air`，配合无头 Chrome 出 1920×1080 横版截图（`pose` 支持 `air/clear/play/catch/over/win`，`scene` 可直切 `home/how/map/rank/shop`，`tleft=N` 强制剩余秒数，`probe=1&sim=N` 在页面 title 里打印对局状态，用来无头验规则）。
 
+## 源码同步到 GitHub
+
+仓库 `chenqiwei123/bie-wei-na-zhi-mao` 用两个分支分开：
+
+- `main` — GitHub Pages 线上产物，只放 `pwa/` 构建结果。`node tools/publish.mjs` 每次发布会**整树替换**，别往里放源码。
+- `source` — 整个工程源码（`src/`、`tools/`、`build.mjs`、`platforms.json`、`native/`、提审素材、README）。
+
+```powershell
+node tools/sync-source.mjs        # 全量同步到 source 分支
+node tools/sync-source.mjs --dry  # 只看会传哪些文件
+```
+
+同步会自动跳过 `.git`、`node_modules`、`dist`；每次用完整文件列表建 tree，本地删掉的文件远端也会跟着消失。
+
 ## 已知待办
 
 - `douyin.appid` 目前是 `tt9031e68c0e41798601`，该 ID 被抖音判为小程序 AppID，需换小游戏 AppID。
