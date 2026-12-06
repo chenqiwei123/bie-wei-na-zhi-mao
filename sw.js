@@ -1,7 +1,7 @@
 /* 离线缓存：首次访问后断网也能玩。
    页面与 game.js 走「先网络、失败再缓存」，保证发新版后刷新就能拿到；
    图标、音频走「先缓存」，省流量也更快。 */
-const CACHE = "bfmcat-v115";
+const CACHE = "bfmcat-v116";
 const ASSETS = [
   "./",
   "./index.html",
