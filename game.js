@@ -144,6 +144,8 @@ const RAF = (typeof requestAnimationFrame === "function")
   : function(cb){ setTimeout(function(){ cb(Date.now()); }, 16); };
 let ctx = cv ? cv.getContext("2d") : null;
 let W = SYS.windowWidth, H = SYS.windowHeight, DPR = Math.min(SYS.pixelRatio || 1, 2.5);
+/* 逻辑坐标 → 物理像素的缩放：大窗口下会小于 DPR，用来放大 UI */
+let UISCALE = DPR;
 
 const TAU = Math.PI * 2;
 const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
@@ -431,7 +433,7 @@ function gnd(){ return L.groundY + (Game.mode==="home" ? H*0.10 : 0); }
 
 function catScale(){
   const base=L.cs*(Game.mode==="home"?0.88:1.14);
-  if(isPlayMode()) return Math.min(base,(L.waterY-96)/176);
+  if(isPlayMode()) return Math.min(base,(L.waterY-150)/214);
   return base;
 }
 
@@ -2170,9 +2172,19 @@ function showRewarded(cb){
 
 /* ===================== 布局 ===================== */
 function layout(){
-  W=SYS.windowWidth; H=SYS.windowHeight; DPR=Math.min(SYS.pixelRatio||1,2.5);
-  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
-  if(ctx.setTransform) ctx.setTransform(DPR,0,0,DPR,0,0); else ctx.scale(DPR,DPR);
+  /* 大窗口（桌面网页 / 横版 CraZyGames 视口）按比例缩小“逻辑画布”，
+     这样 13px 的 HUD 文案不会被拉远成蚂蚁字；小游戏竖屏尺寸不受影响 */
+  const cssW=SYS.windowWidth, cssH=SYS.windowHeight;
+  DPR=Math.min(SYS.pixelRatio||1,2.5);
+  const LOGICAL_MAX=1440;
+  const big=Math.max(cssW,cssH);
+  const k=big>LOGICAL_MAX ? LOGICAL_MAX/big : 1;
+  W=Math.max(240,Math.round(cssW*k)); H=Math.max(240,Math.round(cssH*k));
+  const px=Math.round(cssW*DPR), py=Math.round(cssH*DPR);
+  cv.width=px; cv.height=py;
+  const s=px/W;
+  UISCALE=s;
+  if(ctx.setTransform) ctx.setTransform(s,0,0,s,0,0); else ctx.scale(s,s);
   ctx.imageSmoothingEnabled=true;
 
   const portrait=H>=W;
@@ -2184,8 +2196,8 @@ function layout(){
   L.beltH=clamp(H*.036,20,34);
   L.catX=W*(portrait?.23:.16);
 
-  L.waterY   =H*(portrait?.455:.50);
-  L.pondB    =H*(portrait?.715:.755);
+  L.waterY   =H*(portrait?.455:.525);
+  L.pondB    =H*(portrait?.715:.760);
   L.catFeetY =L.waterY;
   L.playCatX =W*(portrait?.21:.15);
   L.basketX  =W*.5;
@@ -2314,17 +2326,21 @@ function drawHome(dt){
 
   const cx=W*.5;
   const ts=Math.min(W*.155,58);
-  sticker("别喂那只猫",cx,H*.128,ts,P.orange);
-  ctx.save();
-  ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font="800 "+Math.round(Math.min(W*.045,16))+"px "+FONT;
-  ctx.fillStyle="rgba(36,28,24,.45)";
-  ctx.fillText("DON'T FEED THAT CAT",cx,H*.128+ts*.80);
-  ctx.restore();
+  const onHome=(Scene==="home");
+  /* 只有在首页才画标题：地图 / 怎么玩 / 衣柜 / 排行榜是叠在首页上的面板，标题会被卡片切断 */
+  if(onHome){
+    sticker("别喂那只猫",cx,H*.128,ts,P.orange);
+    ctx.save();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="800 "+Math.round(Math.min(W*.045,16))+"px "+FONT;
+    ctx.fillStyle="rgba(36,28,24,.45)";
+    ctx.fillText("DON'T FEED THAT CAT",cx,H*.128+ts*.80);
+    ctx.restore();
+  }
 
   // 声音开关
   const son=!save.muted;
-  HITS.push({x:W-88,y:14,w:74,h:30,fn:function(){
+  if(onHome) HITS.push({x:W-88,y:14,w:74,h:30,fn:function(){
     save.muted=!save.muted; persist(); Sfx.setMuted(!!save.muted);
     if(!save.muted) Sfx.pop();
     toast(save.muted?"声音已关":"声音已开");
@@ -2349,7 +2365,7 @@ function drawHome(dt){
   uiBtn("猫咪衣柜",cx-bw/2,by,hw,bh*.78,function(){ Sfx.step(); openShop(); },false);
   uiBtn("怎么玩",cx-bw/2+hw+12,by,hw,bh*.78,function(){ Sfx.step(); Scene="how"; },false);
 
-  HITS.push({x:0,y:H*.50,w:W*.62,h:H*.22,fn:function(){
+  if(onHome) HITS.push({x:0,y:H*.50,w:W*.62,h:H*.22,fn:function(){
     if(save.catAct) playPerk(save.catAct);
     else { Sfx.deny(); toast("去衣柜解锁猫的动作"); }
   }});
@@ -3239,7 +3255,7 @@ function update(dt){
 
 function render(dt){
   HITS.length=0;
-  if(ctx.setTransform) ctx.setTransform(DPR,0,0,DPR,0,0); else ctx.scale(DPR,DPR);
+  if(ctx.setTransform) ctx.setTransform(UISCALE,0,0,UISCALE,0,0); else ctx.scale(UISCALE,UISCALE);
   ctx.clearRect(0,0,W,H);
   const sh=Game.shake;
   if(sh>.002) ctx.save(), ctx.translate(rand(-1,1)*sh*10,rand(-1,1)*sh*10);
