@@ -1999,6 +1999,7 @@ function startLevel(lv){
   setMood("cold",0);
   Scene="play";
   persist();
+  Portal.start();
   if(lv===5) toast("鱼会假跳出：水面响了，它没出来");
   else if(lv===7) toast("两条鱼会同时跳，猫只抢一条");
   else if(lv===10) toast("猫开始虚晃一爪");
@@ -2015,6 +2016,7 @@ function startPerform(){
   Game.paw.state="rest"; Game.paw.item=null; Game.paw.t=0;
   setMood(Game.perform.rage?"angry":"shock",0); Game.cat.tongue=0;
   Sfx.musicBox();
+  Portal.stop(); Portal.happy(); Portal.midgame();
 }
 
 function finishPerform(){
@@ -2039,6 +2041,7 @@ function endMatch(reason){
   Scene="over";
   Native.gcSubmit(save.catches||0);
   Sfx.fail(); setMood("smug",2);
+  Portal.stop(); Portal.midgame();
 }
 
 /* ===================== 存档 ===================== */
@@ -2096,7 +2099,68 @@ function shareScore(){
   else if(!WX) toast("用右上角菜单分享"); else toast("用右上角菜单分享");
 }
 
+/* ===================== 网页游戏平台（CrazyGames / itch.io） ===================== */
+/* 只有 portal 版 index.html 会设 window.__BFM_PORTAL__；SDK 任何方法缺失都静默跳过，
+   SDK 没加载、被广告拦截插件干掉时，游戏照常能玩（续时降级成直接给）。 */
+const Portal = (function(){
+  let ready=false, inAd=false, lastMid=0, playing=false;
+  function sdkRoot(){ try{ return (typeof window!=="undefined" && window.CrazyGames && window.CrazyGames.SDK)||null; }catch(e){ return null; } }
+  function G(){ const s=sdkRoot(); return (s&&s.game)||null; }
+  function A(){ const s=sdkRoot(); return (s&&s.ad)||null; }
+
+  function boot(){
+    if(PLATFORM!=="web"||typeof window==="undefined") return;
+    if(!window.__BFM_PORTAL__) return;
+    const s=sdkRoot(); if(!s) return;
+    try{ if(G()&&G().loadingStart) G().loadingStart(); }catch(e){}
+    let p=null;
+    try{ p=s.init&&s.init(); }catch(e){}
+    const done=function(){
+      ready=true;
+      try{ if(G()&&G().loadingStop) G().loadingStop(); }catch(e){}
+      try{ var d=document.getElementById("load"); if(d&&d.parentNode) d.parentNode.removeChild(d); }catch(e){}
+      syncMute();
+    };
+    if(p&&p.then) p.then(done).catch(function(){ ready=true; });
+    else setTimeout(done,60);
+  }
+  function syncMute(){
+    try{
+      const st=G()&&G().settings;
+      if(st&&st.muteAudio===true&&!save.muted){ save.muted=true; persist(); Sfx.setMuted(true); }
+    }catch(e){}
+  }
+  function gameplayStart(){ if(playing) return; playing=true; syncMute(); try{ if(G()&&G().gameplayStart) G().gameplayStart(); }catch(e){} }
+  function gameplayStop(){ if(!playing) return; playing=false; try{ if(G()&&G().gameplayStop) G().gameplayStop(); }catch(e){} }
+  function happy(){ try{ if(G()&&G().happytime) G().happytime(); }catch(e){} }
+  function midgame(){
+    if(!ready) return;
+    const a=A(); if(!a||!a.requestAd) return;
+    const now=Date.now();
+    if(now-lastMid<120000) return;   /* 两分钟内只插一次，别把玩家烦走 */
+    lastMid=now;
+    try{ a.requestAd("midgame",{adStarted:function(){},adFinished:function(){},adError:function(){}}); }catch(e){}
+  }
+  function canReward(){ if(!ready) return false; const a=A(); return !!(a&&a.requestAd); }
+  function rewarded(cb){
+    const a=A();
+    if(!ready||!a||!a.requestAd||inAd){ cb(true); return; }  /* 没广告可看就当白送，别卡住玩家 */
+    inAd=true;
+    let done=false;
+    const fin=function(ok){ if(done) return; done=true; inAd=false; cb(ok); };
+    try{
+      a.requestAd("rewarded",{
+        adStarted:function(){},
+        adFinished:function(){ fin(true); },
+        adError:function(){ fin(true); }
+      });
+    }catch(e){ fin(true); }
+  }
+  return { boot:boot, start:gameplayStart, stop:gameplayStop, happy:happy, midgame:midgame, canReward:canReward, rewarded:rewarded };
+})();
+
 function showRewarded(cb){
+  if(PLATFORM==="web"&&window.__BFM_PORTAL__){ Portal.rewarded(function(ok){ cb(ok); }); return; }
   if(!AD_UNIT_ID||!WX.createRewardedVideoAd){ toast("广告位未配置，直接续时"); cb(true); return; }
   const ad=WX.createRewardedVideoAd({ adUnitId:AD_UNIT_ID });
   ad.onClose(function(res){ cb(!!(res&&res.isEnded)); ad.destroy&&ad.destroy(); });
@@ -2888,7 +2952,7 @@ function drawPlayHUD(){
   /* 暂停（只在对局里出现，随时能退） */
   if(Game.mode==="play"&&!Game.paused){
     const bx=W-136, by=12, bw=36, bh=32;
-    HITS.push({x:bx-6,y:by-8,w:bw+12,h:bh+16,fn:function(){ Sfx.step(); Game.paused=true; }});
+    HITS.push({x:bx-6,y:by-8,w:bw+12,h:bh+16,fn:function(){ Sfx.step(); Game.paused=true; Portal.stop(); }});
     ctx.save();
     ctx.beginPath(); rr(ctx,bx,by,bw,bh,16);
     ctx.fillStyle="rgba(255,251,242,.94)"; ctx.fill();
@@ -2916,7 +2980,7 @@ function drawPause(){
   ctx.fillText("第 "+Game.level+" 关 · 还剩 "+Math.ceil(Game.tLeft)+" 秒 · 已抢 "+Game.caught+"/8",cx,y+94);
   ctx.restore();
 
-  uiBtn("继续抢",x+26,y+116,w-52,48,function(){ Sfx.step(); Game.paused=false; },true);
+  uiBtn("继续抢",x+26,y+116,w-52,48,function(){ Sfx.step(); Game.paused=false; Portal.start(); },true);
   uiBtn("重来本关",x+26,y+172,w-52,40,function(){ Sfx.step(); Game.paused=false; startLevel(Game.level); },false);
   const phw=(w-52-10)/2;
   uiBtn("回家",x+26,y+220,phw,36,function(){ Sfx.step(); Game.paused=false; goHome(); },false);
@@ -3023,17 +3087,19 @@ function drawOver(){
   const bw=w-56;
   let by=y+134;
   if(showAd){
-    uiBtn(AD_UNIT_ID?"看广告 · 再加 15 秒":"直接续 15 秒",x+28,by,bw,48,function(){
+    uiBtn((AD_UNIT_ID||Portal.canReward())?"看广告 · 再加 15 秒":"直接续 15 秒",x+28,by,bw,48,function(){
       Sfx.step(); showRewarded(function(ok){
         if(!ok){ toast("看完整条才给奖励"); return; }
         Game.adUsed=true; Game.mercy=true; Game.tLeft+=15;
         if(Game.overReason==="cat"){ Game.catBones=0; toast("续 15 秒 · 猫重新开吃"); }
         Game.mode="play"; Game.overDelay=0; Game.tug=null; Scene="play";
+        Portal.start();
         Game.paw.state="rest"; Game.paw.item=null;
         for(const f of Game.fish){
           if(f.state!=="swim"){ f.state="swim"; f.locked=false; f.feint=false; f.jt=0; }
           f.pendingJump=0; f.fakeT=0; f.scared=0;
         }
+        Portal.start();
       });
     },true);
     by+=56;
@@ -3047,6 +3113,7 @@ function drawOver(){
 
 function goHome(){
   Game.mode="home"; Scene="home"; Game.paused=false;
+  Portal.stop();
   Game.fish=[]; Game.deco=[]; Game.decoTimer=.15; Game.tug=null;
   Game.paw.state="rest"; Game.paw.item=null;
   setMood("cold",0);
@@ -3198,6 +3265,7 @@ function boot(){
   if (PLATFORM === "web") webRelayout(true);
   Sfx.setMuted(!!save.muted);
   try{ if(WX.setInnerAudioOption) WX.setInnerAudioOption({obeyMuteSwitch:false,mixWithOther:true}); }catch(e){}
+  Portal.boot();
   if(!save.tut){
     startTut();
   }
