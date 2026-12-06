@@ -1,0 +1,23 @@
+{
+  "description": "别喂那只猫 · 水面抢鱼（微信小游戏）",
+  "appid": "wx75e45c204e4b3cae",
+  "projectname": "bie-wei-na-zhi-mao",
+  "compileType": "game",
+  "libVersion": "3.5.6",
+  "setting": {
+    "es6": false,
+    "enhance": false,
+    "minified": false,
+    "urlCheck": false,
+    "postcss": false,
+    "ignoreUploadUnusedFiles": false
+  },
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "folder",
+        "value": "dev"
+      }
+    ]
+  }
+}

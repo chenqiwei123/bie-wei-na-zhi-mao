@@ -1,0 +1,11 @@
+{
+  "appId": "com.chenqiwei.bfmcat",
+  "appName": "别喂那只猫",
+  "webDir": "www",
+  "backgroundColor": "#F7EBD6",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#F7EBD6",
+    "scrollEnabled": false
+  }
+}

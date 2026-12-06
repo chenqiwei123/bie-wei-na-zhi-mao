@@ -1,0 +1,25 @@
+<!-- 追加到 ios/App/App/Info.plist 的顶层 <dict> 里（键已存在就改值） -->
+
+<!-- 全屏竖屏、隐藏状态栏：游戏画布会占满整块屏幕 -->
+<key>UIStatusBarHidden</key>
+<true/>
+<key>UIViewControllerBasedStatusBarAppearance</key>
+<false/>
+
+<!-- 只允许竖屏 -->
+<key>UISupportedInterfaceOrientations</key>
+<array>
+  <string>UIInterfaceOrientationPortrait</string>
+</array>
+<key>UISupportedInterfaceOrientations~ipad</key>
+<array>
+  <string>UIInterfaceOrientationPortrait</string>
+</array>
+
+<!-- 只用 HTTPS 的自有静态资源，没有自研加密算法，勾 false 免得每次上传都被问出口合规 -->
+<key>ITSAppUsesNonExemptEncryption</key>
+<false/>
+
+<!-- 允许读取 Game Center 昵称（用 GameKit 时建议加，避免审核问） -->
+<key>GKGameCenterUsageDescription</key>
+<string>用于展示好友排行榜和你的抢鱼成绩</string>

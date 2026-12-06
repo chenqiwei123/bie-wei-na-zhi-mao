@@ -1,0 +1,12 @@
+{
+  "appId": "2021007130695329",
+  "format": 2,
+  "compileOptions": {
+    "component2": false,
+    "enableParallelLoader": true
+  },
+  "developOptions": {
+    "hotReload": false
+  },
+  "scripts": {}
+}

@@ -1,0 +1,19 @@
+{
+  "name": "bfmcat-ios",
+  "private": true,
+  "version": "1.0.5",
+  "description": "别喂那只猫 · 水面抢鱼 —— iOS 壳工程（Capacitor）",
+  "scripts": {
+    "sync": "node ../tools/make-native.mjs && npx cap sync ios",
+    "open": "npx cap open ios",
+    "add-ios": "npx cap add ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/ios": "^6.2.0",
+    "@capacitor/haptics": "^6.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}
