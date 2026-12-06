@@ -185,6 +185,7 @@ const Game = {
   hintT:0, hintMsg:"", hintMsgT:0,
   perform:{t:0,cap:"",snap:null,shot:false,rage:false,bones:null,burst:false},
   t:0, overReason:"", resStars:1, perk:null,
+  paused:false,
   toastText:"", toastT:0,
   cat:{eye:"half",mouth:"flat",tailPhase:0,tailAmp:.45,earBack:0,headTilt:0,pupil:.8,
        brows:false,frontAngle:0,squash:1,tongue:0,airLegs:null},
@@ -1680,8 +1681,8 @@ function levelCfg(lv){
   const fishN = lv<=2?8 : lv<=4?7 : lv<=6?7 : lv<=9?6 : lv<=12?6 : 5;
   const itv   = lv<=2?.90 : lv<=4?1.00 : lv<=6?1.08 : lv<=9?1.18 : lv<=12?1.28 : 1.38;
   const airT  = lv<=2?.80 : lv<=4?.70 : lv<=6?.62 : lv<=9?.56 : lv<=12?.50 : .46;
-  const lockP = lv<=2?.30 : lv<=4?.40 : lv<=6?.50 : lv<=9?.60 : lv<=12?.70 : .80;
-  const pawSp = lv<=2?.74 : lv<=4?.66 : lv<=6?.60 : lv<=9?.55 : lv<=12?.50 : .46;
+  const lockP = lv<=2?.17 : lv<=4?.28 : lv<=6?.42 : lv<=9?.54 : lv<=12?.64 : .74;
+  const pawSp = lv<=2?.82 : lv<=4?.72 : lv<=6?.62 : lv<=9?.56 : lv<=12?.50 : .46;
   return {fishN,itv,airT,lockP,pawSp,
     fakeP:lv>=5?.30:0, doubleP:lv>=7?.40:0, feintP:lv>=10?.32:0};
 }
@@ -1819,7 +1820,7 @@ function updatePaw(dt){
 
 function onTimeUp(){
   if(Game.mode!=="play") return;
-  if(Game.caught>=5) startPerform();
+  if(Game.caught>=8) startPerform();
   else endMatch("time");
 }
 
@@ -1932,6 +1933,15 @@ function resolveTug(win){
 function catTake(f){
   if(f.state==="drag"||f.state==="fly") return;
   const fx=f.x, fy=f.y;
+  /* 猫已经吃饱 5 条（续时后不再计），这一爪直接扑空，鱼落回水里 */
+  if(Game.catBones>=5){
+    f.state="swim"; f.locked=false; f.feint=false; f.jt=0;
+    f.y=L.waterY+rand(30,70); f.vy=rand(8,26);
+    Game.paw.state="slap"; Game.paw.t=0; Game.paw.dur=.32; Game.paw.hit=false;
+    Game.paw.pos={x:fx,y:L.waterY};
+    Sfx.whiff(); spawnSplash(fx,L.waterY,6);
+    return;
+  }
   f.state="drag"; f.flyT=0; f.flyDur=.5;
   f.from={x:fx,y:fy}; f.to=mouthPos();
   Game.catBones++; Game.combo=0; Game.comboPop=0;
@@ -1985,7 +1995,7 @@ function startLevel(lv){
   Game.paw={state:"rest",t:0,dur:0,item:null,hit:false,tip:{x:0,y:0},pos:null,from:null};
   Game.comboPop=0; Game.missPop=0; Game.basketPop=0; Game.moodTimer=0; Game.overReason="";
   save.plays=(save.plays||0)+1;
-  Game.mode="play"; Game.shake=0; Game.timeScale=1;
+  Game.mode="play"; Game.shake=0; Game.timeScale=1; Game.paused=false;
   setMood("cold",0);
   Scene="play";
   persist();
@@ -2224,6 +2234,7 @@ function onTap(x,y){
     if(x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h){ h.fn(); return; }
   }
   if(Scene==="tut"){ tapTut(x,y); return; }
+  if(Game.paused) return;
   if(Scene==="play"&&Game.mode==="play") onPointer(x,y);
 }
 
@@ -2295,8 +2306,8 @@ const HOW_RULES=[
   "等鱼跃出水面：鱼身上有绿环，环缩完就落回水里。",
   "被猫锁定的鱼身上有虚线连到爪影，线头碰到鱼＝被吃掉，连击清零。",
   "猫爪快碰到的最后 0.15 秒点中＝拔河，再点一下挣脱，加 2 连击。",
-  "抢满 8 条通关；猫先吃 5 条算它赢；40 秒到还没抢满 5 条也算输。",
-  "失败时可以看一次广告续 15 秒，整局只有一次。"
+  "抢满 8 条通关；猫先吃 5 条算它赢；40 秒到还没抢满 8 条也算输。",
+  "失败后能再续 15 秒（有广告的端看一次广告），整局只有一次。"
 ];
 function wrapText(text,maxW,font){
   ctx.save(); ctx.font=font;
@@ -2543,7 +2554,6 @@ function drawTut(dt){
   ctx.fillStyle="#FDF6E8"; ctx.fillRect(0,0,W,H);
   drawBG(Game.t);
   drawPond(dt);
-  drawBasket();
   drawCatScene(dt);
   drawParticles(); drawFloaters();
 
@@ -2582,7 +2592,7 @@ function drawTut(dt){
   ctx.restore();
 
   /* 底部说明卡 */
-  const cw=Math.min(W-24,430), ch=150, cx=(W-cw)/2, cy=H-ch-18;
+  const cw=Math.min(W-24,430), ch=128, cx=(W-cw)/2, cy=H-ch-18;
   uiCard(cx,cy,cw,ch);
   ctx.save();
   ctx.textAlign="left"; ctx.textBaseline="middle";
@@ -2852,7 +2862,6 @@ function drawPlayHUD(){
   hudPill(12,12,110,32,"第 "+Game.level+" 关  "+Game.caught+"/8");
   hudPill(12,50,98,30,"连击 ×"+Game.combo, Game.combo>=2?"#F2C14E":"rgba(255,251,242,.94)");
   hudPill(W-92,12,80,32,"鱼骨 "+save.bones);
-
   const tw=W-24, ty=88;
   ctx.beginPath(); rr(ctx,12,ty,tw,12,6);
   ctx.fillStyle="rgba(36,28,24,.14)"; ctx.fill();
@@ -2875,6 +2884,46 @@ function drawPlayHUD(){
     ctx.fillStyle=P.cream; ctx.fillText(Game.toastText,W/2,H*.30+1);
     ctx.restore();
   }
+
+  /* 暂停（只在对局里出现，随时能退） */
+  if(Game.mode==="play"&&!Game.paused){
+    const bx=W-136, by=12, bw=36, bh=32;
+    HITS.push({x:bx-6,y:by-8,w:bw+12,h:bh+16,fn:function(){ Sfx.step(); Game.paused=true; }});
+    ctx.save();
+    ctx.beginPath(); rr(ctx,bx,by,bw,bh,16);
+    ctx.fillStyle="rgba(255,251,242,.94)"; ctx.fill();
+    ctx.lineWidth=2.5; ctx.strokeStyle=P.ink; ctx.stroke();
+    ctx.beginPath();
+    rr(ctx,bx+12,by+9,4.5,14,2); ctx.fillStyle=P.ink; ctx.fill();
+    rr(ctx,bx+20,by+9,4.5,14,2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+/* 暂停面板：继续 / 重来 / 回家 */
+function drawPause(){
+  ctx.fillStyle="rgba(36,28,24,.55)"; ctx.fillRect(0,0,W,H);
+  const w=Math.min(W-56,330), h=272, x=(W-w)/2, y=(H-h)/2;
+  uiCard(x,y,w,h);
+  const cx=x+w/2;
+  ctx.save();
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillStyle=P.ink; ctx.font="900 22px "+FONT;
+  ctx.fillText("歇一下",cx,y+42);
+  ctx.font="600 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.58)";
+  ctx.fillText("猫也停了，时间不走",cx,y+70);
+  ctx.font="700 12px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
+  ctx.fillText("第 "+Game.level+" 关 · 还剩 "+Math.ceil(Game.tLeft)+" 秒 · 已抢 "+Game.caught+"/8",cx,y+94);
+  ctx.restore();
+
+  uiBtn("继续抢",x+26,y+116,w-52,48,function(){ Sfx.step(); Game.paused=false; },true);
+  uiBtn("重来本关",x+26,y+172,w-52,40,function(){ Sfx.step(); Game.paused=false; startLevel(Game.level); },false);
+  const phw=(w-52-10)/2;
+  uiBtn("回家",x+26,y+220,phw,36,function(){ Sfx.step(); Game.paused=false; goHome(); },false);
+  uiBtn(save.muted?"声音关":"声音开",x+26+phw+10,y+220,phw,36,function(){
+    save.muted=!save.muted; persist(); Sfx.setMuted(!!save.muted);
+    if(!save.muted) Sfx.pop();
+  },false);
 }
 
 function drawPlay(dt){
@@ -2890,6 +2939,7 @@ function drawPlay(dt){
   drawFloaters();
   if(Game.mode==="play"){ drawComboFish(); drawHint(); }
   drawPlayHUD();
+  if(Game.paused) drawPause();
 }
 
 /* ===================== 结算 / 失败 ===================== */
@@ -2965,7 +3015,7 @@ function drawOver(){
   ctx.fillStyle=P.ink; ctx.font="900 22px "+FONT;
   ctx.fillText(catWon?"猫吃饱了":"时间到了",cx,y+56);
   ctx.font="600 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.66)";
-  ctx.fillText(catWon?("猫先吃够 5 条，你抢到 "+Game.caught+" 条"):("40 秒到，只抢到 "+Game.caught+" 条，差一点到 5 条"),cx,y+88);
+  ctx.fillText(catWon?("猫先吃够 5 条，你只抢到 "+Game.caught+" 条（过关要 8 条）"):("40 秒到，只抢到 "+Game.caught+" 条，还差 "+(8-Game.caught)+" 条"),cx,y+88);
   ctx.font="700 12px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
   ctx.fillText("猫吃 "+Game.catBones+"/5 · 连击最高 ×"+Game.maxCombo,cx,y+112);
   ctx.restore();
@@ -2973,10 +3023,11 @@ function drawOver(){
   const bw=w-56;
   let by=y+134;
   if(showAd){
-    uiBtn("看广告 · 再加 15 秒",x+28,by,bw,48,function(){
+    uiBtn(AD_UNIT_ID?"看广告 · 再加 15 秒":"直接续 15 秒",x+28,by,bw,48,function(){
       Sfx.step(); showRewarded(function(ok){
         if(!ok){ toast("看完整条才给奖励"); return; }
         Game.adUsed=true; Game.mercy=true; Game.tLeft+=15;
+        if(Game.overReason==="cat"){ Game.catBones=0; toast("续 15 秒 · 猫重新开吃"); }
         Game.mode="play"; Game.overDelay=0; Game.tug=null; Scene="play";
         Game.paw.state="rest"; Game.paw.item=null;
         for(const f of Game.fish){
@@ -2995,7 +3046,7 @@ function drawOver(){
 }
 
 function goHome(){
-  Game.mode="home"; Scene="home";
+  Game.mode="home"; Scene="home"; Game.paused=false;
   Game.fish=[]; Game.deco=[]; Game.decoTimer=.15; Game.tug=null;
   Game.paw.state="rest"; Game.paw.item=null;
   setMood("cold",0);
@@ -3026,7 +3077,7 @@ function drawRank(dt){
 
   /* 我的成绩（置顶，本地数据，永远准） */
   const r=saveRecText();
-  const cw=W-28, cx=14, cy=180, chh=64;
+  const cw=Math.min(W-28,440), cx=(W-cw)/2, cy=180, chh=64;
   uiCard(cx,cy,cw,chh);
   drawCatChip(cx+38,cy+chh/2,save.catSkin);
   ctx.save();
@@ -3042,7 +3093,7 @@ function drawRank(dt){
 
   /* 好友榜 */
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
-  const w=W-28, x=14, y=cy+chh+12, h=H-y-78;
+  const w=cw, x=cx, y=cy+chh+12, h=H-y-78;
   const sc=odc?odc.canvas:null;
   const ready=!!(sc&&sc.width);
 
@@ -3062,9 +3113,9 @@ function drawRank(dt){
   else{
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="700 13px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-    ctx.fillText(Native.on?"点这里打开 Game Center 排行榜":(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版没有好友榜":"排行榜要在微信里打开"))),x+w/2,y+h/2-10);
+    ctx.fillText(Native.on?"点这里打开 Game Center 排行榜":(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版看不了好友榜":"排行榜要在微信里打开"))),x+w/2,y+h/2-10);
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.35)";
-    ctx.fillText(Native.on?"好友榜由 Apple Game Center 提供":"好友玩过之后这里就有名次了",x+w/2,y+h/2+12);
+    ctx.fillText(Native.on?"好友榜由 Apple Game Center 提供":(PLATFORM==="web"?"在微信/抖音小游戏里打开才有人比":"好友玩过之后这里就有名次了"),x+w/2,y+h/2+12);
     if(Native.on) HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); Native.gcShow(); }});
   }
   ctx.restore();
@@ -3076,6 +3127,7 @@ function drawRank(dt){
 
 /* ===================== 主循环 ===================== */
 function update(dt){
+  if(Game.paused) return;
   Game.t+=dt;
   if(Game.toastT>0) Game.toastT=Math.max(0,Game.toastT-dt);
   if(Game.mode==="play"&&(Scene==="play")){
