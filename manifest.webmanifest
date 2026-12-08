@@ -1,7 +1,7 @@
 {
-  "name": "别喂那只猫 · 水面抢鱼",
-  "short_name": "别喂那只猫",
-  "description": "单指抢鱼的时机小游戏：鱼跃出水面的瞬间点中才算抢到，40 秒一局，共 12 关。",
+  "name": "不许抢我的鱼 · 水面抢鱼",
+  "short_name": "不许抢我的鱼",
+  "description": "单指抢鱼的时机小游戏：鱼跃出水面的瞬间点中才算抢到，猫每抢走一条就扣几秒，共 12 关。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",

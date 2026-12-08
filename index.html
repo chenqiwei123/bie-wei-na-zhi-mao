@@ -2,15 +2,15 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>别喂那只猫 · 水面抢鱼</title>
+<title>不许抢我的鱼 · 水面抢鱼</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#F7EBD6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="别喂那只猫">
+<meta name="apple-mobile-web-app-title" content="不许抢我的鱼">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
-<link rel="manifest" href="manifest.webmanifest?v=1.1.6">
+<link rel="manifest" href="manifest.webmanifest?v=1.1.7">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <style>
@@ -97,7 +97,7 @@
       return AC ? new AC() : null;
     },
     shareAppMessage: function(o){
-      var text = (o && o.title) || "别喂那只猫 · 水面抢鱼";
+      var text = (o && o.title) || "不许抢我的鱼 · 水面抢鱼";
       if(navigator.share){ navigator.share({ title:text, text:text, url:location.href }).catch(function(){}); }
       else if(navigator.clipboard){ navigator.clipboard.writeText(location.href); }
     },
@@ -132,6 +132,6 @@
 })();
 </script>
 
-<script src="game.js?v=1.1.6"></script>
+<script src="game.js?v=1.1.7"></script>
 </body>
 </html>
