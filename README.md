@@ -80,7 +80,7 @@ node tools/publish.mjs --no-build # 只发布现有 pwa/
 | 教学语音 mp3 | 支持 | 支持 | 支持（路径加了前导 `/`，需真机确认） | 支持 |
 | 好友排行榜 | 开放数据域 | 开放数据域 | 无，页面显示「本端暂不支持好友榜」 | 无，显示「网页版没有好友榜」 |
 | 分享 | `shareAppMessage` | 同左 | 无接口，提示用右上角菜单 | `navigator.share`，不支持则复制链接 |
-| 激励视频续时 | 需配 `AD_UNIT_ID` | 同左 | 未接，直接送续时 | PWA 直接送；portal 包走 CrazyGames rewarded，失败也放行 |
+| 激励视频续时 | 已接流量主 `adunit-895fb314628131c2`（看完发 15 秒） | 待填抖音广告位 ID | 未接，直接送续时 | PWA 直接送；portal 包走 CrazyGames rewarded，失败也放行 |
 
 ## 对局规则（v1.1.6 起）
 

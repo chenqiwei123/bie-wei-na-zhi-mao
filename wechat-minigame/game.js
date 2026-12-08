@@ -2085,7 +2085,9 @@ function saveRecText(){
 }
 
 /* ===================== 平台能力（排行榜 / 激励视频 / 分享） ===================== */
-const AD_UNIT_ID="";   // ← 换成你自己的激励视频广告位 ID
+/* 微信流量主激励视频：adunit-895fb314628131c2
+   抖音 / 支付宝的广告位 ID 与微信不通用，各自申请后填到对应分支 */
+const AD_UNIT_ID = IS_WECHAT ? "adunit-895fb314628131c2" : "";
 
 function uploadScore(){
   if(!WX.setUserCloudStorage) return;
@@ -2165,13 +2167,59 @@ const Portal = (function(){
   return { boot:boot, start:gameplayStart, stop:gameplayStop, happy:happy, midgame:midgame, canReward:canReward, rewarded:rewarded };
 })();
 
+/* 激励视频：全程复用同一个实例（微信官方要求提前创建、别重复 create），
+   提前 load 预载，show 失败再 load + show 重试一次。
+   回调状态：ended=看完 / skip=中途关掉 / error=广告拉不到 / fallback=没配广告位 */
+let rewardAd=null, rewardCb=null;
+
+function initRewardAd(){
+  if(!AD_UNIT_ID||!WX.createRewardedVideoAd) return null;
+  if(rewardAd) return rewardAd;
+  try{ rewardAd=WX.createRewardedVideoAd({ adUnitId:AD_UNIT_ID }); }catch(e){ rewardAd=null; }
+  if(!rewardAd) return null;
+  rewardAd.onError(function(err){
+    const f=rewardCb; rewardCb=null;
+    if(f) f("error");
+    console.warn("激励视频 广告加载失败", err);
+  });
+  rewardAd.onClose(function(res){
+    const f=rewardCb; rewardCb=null;
+    /* 老基础库 iOS 上 res 可能为空，按“看完”处理 */
+    const ended = (!res || res.isEnded===true);
+    if(f) f(ended?"ended":"skip");
+  });
+  preloadRewardAd();
+  return rewardAd;
+}
+
+function preloadRewardAd(){
+  if(!rewardAd||!rewardAd.load) return;
+  try{
+    const p=rewardAd.load();
+    if(p&&p.catch) p.catch(function(){});
+  }catch(e){}
+}
+
 function showRewarded(cb){
-  if(PLATFORM==="web"&&window.__BFM_PORTAL__){ Portal.rewarded(function(ok){ cb(ok); }); return; }
-  if(!AD_UNIT_ID||!WX.createRewardedVideoAd){ toast("广告位未配置，直接续时"); cb(true); return; }
-  const ad=WX.createRewardedVideoAd({ adUnitId:AD_UNIT_ID });
-  ad.onClose(function(res){ cb(!!(res&&res.isEnded)); ad.destroy&&ad.destroy(); });
-  ad.onError(function(){ cb(false); });
-  ad.load().then(function(){ return ad.show(); }).catch(function(){ cb(false); });
+  if(PLATFORM==="web"&&window.__BFM_PORTAL__){ Portal.rewarded(function(ok){ cb(ok?"ended":"skip"); }); return; }
+  if(!initRewardAd()){ cb("fallback"); return; }
+  rewardCb=function(state){ cb(state); };
+  let p=null;
+  try{ p=rewardAd.show(); }catch(e){ p=null; }
+  if(p&&p.catch){
+    p.catch(function(){
+      try{
+        rewardAd.load().then(function(){ return rewardAd.show(); }).catch(function(err){
+          console.error("激励视频 广告显示失败", err);
+          const f=rewardCb; rewardCb=null;
+          if(f) f("error");
+        });
+      }catch(e2){
+        const f=rewardCb; rewardCb=null;
+        if(f) f("error");
+      }
+    });
+  }
 }
 
 /* ===================== 布局 ===================== */
@@ -3124,10 +3172,10 @@ function drawOver(){
   let by=y+134;
   if(showAd){
     uiBtn((AD_UNIT_ID||Portal.canReward())?"看广告 · 再加 15 秒":"直接续 15 秒",x+28,by,bw,48,function(){
-      Sfx.step(); showRewarded(function(ok){
-        if(!ok){ toast("看完整条才给奖励"); return; }
+      Sfx.step(); showRewarded(function(state){
+        if(state==="skip"){ toast("看完整条才给奖励"); return; }
         Game.adUsed=true; Game.mercy=true; Game.tLeft+=15;
-        toast("续 15 秒 · 时间回来了");
+        toast(state==="error"?"广告没出来，这次直接续 15 秒":"续 15 秒 · 时间回来了");
         Game.mode="play"; Game.overDelay=0; Game.tug=null; Scene="play";
         Portal.start();
         Game.paw.state="rest"; Game.paw.item=null;
@@ -3303,6 +3351,7 @@ function boot(){
   Sfx.setMuted(!!save.muted);
   try{ if(WX.setInnerAudioOption) WX.setInnerAudioOption({obeyMuteSwitch:false,mixWithOther:true}); }catch(e){}
   Portal.boot();
+  initRewardAd();   /* 激励视频提前建实例 + 预载，进失败页时能立刻弹 */
   if(!save.tut){
     startTut();
   }

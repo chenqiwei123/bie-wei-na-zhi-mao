@@ -45,18 +45,18 @@ wechat-minigame/
 
 ## 广告位
 
-`game.js` 顶部：
+`game.js` 里（源码 `src/game.js` 同一处）：
 
 ```js
-const AD_UNIT_ID = ""   // ← 填激励视频广告位 ID
+const AD_UNIT_ID = IS_WECHAT ? "adunit-895fb314628131c2" : "";
 ```
 
-留空时点「看广告续 15 秒」会直接续时并提示「广告位未配置」，方便先跑通流程。
+已填微信流量主激励视频广告位 `adunit-895fb314628131c2`：失败页「看广告 · 再加 15 秒」→ 看完发 15 秒，中途关掉不给，整局一次；广告加载失败时这次直接免费给 15 秒（不卡玩家）。抖音/支付宝的广告位 ID 与微信不通用，申请后各自填。
 
 ## 上线前 checklist
 
 - [ ] 换真实 AppID（`project.config.json`）
-- [ ] 填 `AD_UNIT_ID`
+- [x] 填 `AD_UNIT_ID`（微信 `adunit-895fb314628131c2`）
 - [ ] 准备分享封面 5:4（现在 `onShareAppMessage` 没传 imageUrl，会用页面截图）
 - [ ] 体验版真机过一遍：iOS 静音键、刘海屏安全区、切后台回来计时是否正常
 - [ ] 后台「小游戏 → 设置 → 服务类目」选休闲游戏，隐私协议里写明「本地存档 + 好友排行榜」
