@@ -105,7 +105,7 @@ node tools/publish.mjs --no-build # 只发布现有 pwa/
 ```powershell
 node build.mjs --only portal          # 产出 portal/（index.html 在根，无 SW、无 manifest）
 node tools/serve.mjs 8124 portal      # 本地预览 http://127.0.0.1:8124/
-Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.1.7.zip -Force
+Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.1.8.zip -Force
 ```
 
 `src/portal/index.html` 与 PWA 外壳同源，区别是：不注册 Service Worker、不带 manifest、加 CrazyGames SDK v3。`src/game.js` 里的 `Portal` 模块只在 `window.__BFM_PORTAL__` 存在时生效，接的是 `loadingStart/Stop`、`gameplayStart/Stop`、`happytime`、`midgame`（120 秒节流）、`rewarded`（失败续时）；SDK 缺失或被拦时全部静默降级。
