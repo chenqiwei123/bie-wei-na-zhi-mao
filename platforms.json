@@ -1,29 +1,29 @@
 {
-  "version": "1.1.6",
+  "version": "1.1.7",
   "targets": {
     "wechat": {
       "dir": "wechat-minigame",
       "appid": "wx75e45c204e4b3cae",
       "openData": true,
-      "desc": "别喂那只猫 · 水面抢鱼（微信小游戏）"
+      "desc": "不许抢我的鱼 · 水面抢鱼（微信小游戏）"
     },
     "douyin": {
       "dir": "douyin-minigame",
       "appid": "tt9031e68c0e41798601",
       "openData": true,
-      "desc": "别喂那只猫 · 水面抢鱼（抖音小游戏）"
+      "desc": "不许抢我的鱼 · 水面抢鱼（抖音小游戏）"
     },
     "alipay": {
       "dir": "alipay-minigame",
       "appid": "2021007130695329",
       "openData": false,
-      "desc": "别喂那只猫 · 水面抢鱼（支付宝小游戏）"
+      "desc": "不许抢我的鱼 · 水面抢鱼（支付宝小游戏）"
     },
     "web": {
       "dir": "pwa",
       "appid": "",
       "openData": false,
-      "desc": "别喂那只猫 · 水面抢鱼（网页 PWA 版）",
+      "desc": "不许抢我的鱼 · 水面抢鱼（网页 PWA 版）",
       "url": "https://chenqiwei123.github.io/bie-wei-na-zhi-mao/",
       "publish": {
         "owner": "chenqiwei123",
@@ -35,7 +35,7 @@
       "dir": "portal",
       "appid": "",
       "openData": false,
-      "desc": "别喂那只猫 · 水面抢鱼（CrazyGames / itch.io 网页提交包）"
+      "desc": "不许抢我的鱼 · 水面抢鱼（CrazyGames / itch.io 网页提交包）"
     }
   }
 }

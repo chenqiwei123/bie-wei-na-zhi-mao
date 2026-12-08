@@ -1,5 +1,5 @@
 /* ==========================================================================
-   别喂那只猫 · 水面抢鱼  —— 三端源码（微信 / 抖音 / 支付宝）
+   不许抢我的鱼 · 水面抢鱼  —— 四端同源源码（微信 / 抖音 / 支付宝 / 网页）
    --------------------------------------------------------------------------
    单文件入口：所有绘制 / 玩法 / 场景都在 game.js 里，不依赖任何外部资源。
    开放数据域（好友排行榜）在 open-data/index.js。
@@ -542,7 +542,7 @@ function drawBG(t){
   ctx.save();
   ctx.globalAlpha=.05; ctx.fillStyle="#F7EBD6"; ctx.textAlign="center";
   ctx.font="900 "+Math.round(H*.045)+"px "+FONT;
-  if(Game.mode!=="home") ctx.fillText("DON'T FEED THAT CAT",W/2,H*.945);
+  if(Game.mode!=="home") ctx.fillText("DON'T STEAL MY FISH",W/2,H*.945);
   ctx.restore();
   // 顶沿铆钉
   ctx.save(); ctx.fillStyle="rgba(247,235,214,.18)";
@@ -678,7 +678,7 @@ function drawPond(dt){
   ctx.globalAlpha=.17; ctx.fillStyle=P.ink;
   ctx.font="900 "+clamp(W*.026,10,15)+"px "+FONT;
   ctx.textAlign="right"; ctx.textBaseline="middle";
-  ctx.fillText("别喂那只猫 · 水面抢鱼",W-12,H-12);
+  ctx.fillText("不许抢我的鱼 · 水面抢鱼",W-12,H-12);
   ctx.restore();
 }
 
@@ -2100,7 +2100,7 @@ function uploadScore(){
 
 function shareScore(){
   const r=saveRecText();
-  const title="我在《别喂那只猫》抢到 "+r.catches+" 条鱼，★"+r.starSum+"，来比比？";
+  const title="我在《不许抢我的鱼》抢到 "+r.catches+" 条鱼，★"+r.starSum+"，来比比？";
   if(WX.shareAppMessage){ WX.shareAppMessage({ title:title, query:"from=share" }); }
   else if(!WX) toast("用右上角菜单分享"); else toast("用右上角菜单分享");
 }
@@ -2268,14 +2268,19 @@ function uiCard(x,y,w,h){
   ctx.lineWidth=3; ctx.strokeStyle=P.ink; ctx.stroke();
   ctx.restore();
 }
-function sticker(txt,x,y,size,fill){
+function sticker(txt,x,y,size,fill,maxW){
   ctx.save();
   ctx.font="900 "+size+"px "+FONT;
   ctx.textAlign="center"; ctx.textBaseline="middle";
+  if(maxW){
+    const tw=ctx.measureText(txt).width+size*.40;
+    if(tw>maxW&&tw>0){ size=Math.max(10,size*maxW/tw); ctx.font="900 "+size+"px "+FONT; }
+  }
   ctx.lineJoin="round"; ctx.lineWidth=size*.20; ctx.strokeStyle=P.ink;
   ctx.strokeText(txt,x,y);
   ctx.fillStyle=fill||P.orange; ctx.fillText(txt,x,y);
   ctx.restore();
+  return size;
 }
 function onPointer(x,y){
   if(Game.mode==="perform"){ if(Game.perform.t>1.15) finishPerform(); return; }
@@ -2333,12 +2338,12 @@ function drawHome(dt){
   const onHome=(Scene==="home");
   /* 只有在首页才画标题：地图 / 怎么玩 / 衣柜 / 排行榜是叠在首页上的面板，标题会被卡片切断 */
   if(onHome){
-    sticker("别喂那只猫",cx,H*.128,ts,P.orange);
+    const tts=sticker("不许抢我的鱼",cx,H*.128,ts,P.orange,W*.86);
     ctx.save();
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="800 "+Math.round(Math.min(W*.045,16))+"px "+FONT;
     ctx.fillStyle="rgba(36,28,24,.45)";
-    ctx.fillText("DON'T FEED THAT CAT",cx,H*.128+ts*.80);
+    ctx.fillText("DON'T STEAL MY FISH",cx,H*.128+tts*.80);
     ctx.restore();
   }
 
@@ -2756,7 +2761,7 @@ function drawBrandTop(){
   ctx.save();
   ctx.font="800 11px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.fillStyle="rgba(36,28,24,.34)";
-  ctx.fillText("别喂那只猫 · 水面抢鱼",W/2,24);
+  ctx.fillText("不许抢我的鱼 · 水面抢鱼",W/2,24);
   ctx.restore();
 }
 
@@ -3313,7 +3318,7 @@ function boot(){
     onTap(x, y);
   });
   if(WX.onShareAppMessage) WX.onShareAppMessage(function(){
-    return {title:"别喂那只猫 · 水面抢鱼，我抢到 "+((saveRecText().catches)||0)+" 条了", imageUrl:""};
+    return {title:"不许抢我的鱼 · 水面抢鱼，我抢到 "+((saveRecText().catches)||0)+" 条了", imageUrl:""};
   });
   if(WX.showShareMenu) WX.showShareMenu({withShareTicket:true});
 

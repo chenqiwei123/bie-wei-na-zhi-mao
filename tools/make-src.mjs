@@ -51,8 +51,8 @@ sub(`else toast("微信里才能分享");`, `else if(!WX) toast("用右上角菜
 sub(`a.src="audio/"+name+".mp3";`, `a.src=(IS_ALIPAY?"/":"")+"audio/"+name+".mp3";`, "语音路径");
 
 /* 7. 文件头注释改一下 */
-sub(`   别喂那只猫 · 水面抢鱼  —— 微信小游戏版`,
-    `   别喂那只猫 · 水面抢鱼  —— 三端源码（微信 / 抖音 / 支付宝）`, "文件头");
+sub(`   不许抢我的鱼 · 水面抢鱼  —— 微信小游戏版`,
+    `   不许抢我的鱼 · 水面抢鱼  —— 三端源码（微信 / 抖音 / 支付宝）`, "文件头");
 
 writeFileSync(join(ROOT, "src", "game.js"), src, "utf8");
 console.log("已生成 src/game.js：" + src.length + " 字节，" + src.split("\n").length + " 行");
