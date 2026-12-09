@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>shot</title>
+<style>
+  html,body{height:100%;}
+  body{margin:0;padding:0;height:100%;background:#F7EBD6;overflow:hidden;}
+  #game{display:block;width:100%;height:100%;background:#F7EBD6;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script>
+/* 截图用：先写存档，跳过教学并把 5 关解开 */
+try{
+  localStorage.setItem("bfmcat_v1", JSON.stringify({
+    bones:180, catSkin:"orange", foodSkin:"fish", catAct:"",
+    stars:{1:3,2:3,3:3,4:2}, maxLevel:5, level:5, muted:true, places:0, tut:1,
+    owned:{cat:["orange"],fish:["fish"],act:[]},
+    plays:12, wins:9, catches:57, bestCombo:14, totalHits:186
+  }));
+}catch(e){}
+</script>
+
+<script>
+(function(){
+  var cv = document.getElementById("game");
+  var touchCb = null;
+  function fire(x, y){ if(!touchCb) return; touchCb({ touches:[{ clientX:x, clientY:y }] }); }
+  cv.addEventListener("mousedown", function(e){ fire(e.clientX, e.clientY); });
+  cv.addEventListener("touchstart", function(e){ e.preventDefault(); var t=e.touches[0]; if(t) fire(t.clientX,t.clientY); }, {passive:false});
+
+  function wrapAudio(){
+    var el = new Audio();
+    var api = {
+      play:function(){}, pause:function(){}, stop:function(){}, destroy:function(){}, seek:function(){},
+      onEnded:function(){}, onError:function(){}, onCanplay:function(){},
+      offEnded:function(){}, offError:function(){}, offCanplay:function(){}
+    };
+    Object.defineProperty(api,"src",{get:function(){return "";},set:function(){}});
+    Object.defineProperty(api,"loop",{get:function(){return false;},set:function(){}});
+    Object.defineProperty(api,"volume",{get:function(){return 0;},set:function(){}});
+    return api;
+  }
+
+  window.wx = {
+    __web:true,
+    createCanvas:function(){ return cv; },
+    getSystemInfoSync:function(){
+      var r = cv.getBoundingClientRect();
+      return { windowWidth: Math.round(r.width)||window.innerWidth,
+               windowHeight: Math.round(r.height)||window.innerHeight,
+               pixelRatio: 1, platform:"web" };
+    },
+    onTouchStart:function(cb){ touchCb = cb; },
+    getStorageSync:function(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+    setStorageSync:function(k,v){ try{ localStorage.setItem(k,v); }catch(e){} },
+    createInnerAudioContext:function(){ return wrapAudio(); },
+    createWebAudioContext:function(){
+      var AC = window.AudioContext || window.webkitAudioContext; return AC ? new AC() : null;
+    },
+    shareAppMessage:function(){}, onShareAppMessage:function(){}, showShareMenu:function(){}, setInnerAudioOption:function(){}
+  };
+  window.addEventListener("load", function(){ if(window.__webRelayout) window.__webRelayout(); });
+  setTimeout(function(){ if(window.__webRelayout) window.__webRelayout(); }, 60);
+})();
+</script>
+
+<script src="../portal/game.js"></script>
+
+<script>
+(function(){
+  var q = new URLSearchParams(location.search);
+  var lv = +(q.get("lv") || 1);
+  var at = +(q.get("at") || 700);      // 进关时间
+  var pose = q.get("pose") || "air";   // air=鱼在空中 / play=自然进行
+  var freeze = +(q.get("freeze") || 0); // 冻结时间（相对进关）
+  setTimeout(function(){
+    try{
+      var cskin = q.get("cat"), fskin = q.get("fish");
+      if (cskin) { save.catSkin = cskin; if (save.owned && save.owned.cat.indexOf(cskin) < 0) save.owned.cat.push(cskin); }
+      if (fskin) { save.foodSkin = fskin; if (save.owned && save.owned.fish.indexOf(fskin) < 0) save.owned.fish.push(fskin); }
+      startLevel(lv);
+      if (lv <= 2) Game.hintT = 0;
+      var tl = +(q.get("tleft") || 0);
+      if (tl > 0) Game.tLeft = tl;
+      Game.caught = 3; Game.catBones = 0; Game.combo = 3; Game.maxCombo = 3;
+      if (pose === "air"){
+        /* 手动摆一帧：一条鱼停在跃起最高点，另一条半空，水花已开 */
+        var a = Game.fish[0], b = Game.fish[1] || Game.fish[0];
+        a.x = W * 0.52; a.y = L.waterY + 40;
+        startJump(a); a.jt = a.airT * 0.46; a.splashed = true; a.locked = false; a.feint = false;
+        if (b && b !== a){
+          b.x = W * 0.74; b.y = L.waterY + 46;
+          startJump(b); b.jt = b.airT * 0.24; b.splashed = true; b.locked = false; b.feint = false;
+        }
+        spawnSplash(a.x, L.waterY, 14);
+        Game.timeScale = 0;
+      } else if (pose === "catch"){
+        /* 摆一帧猫爪抢鱼：鱼在半空被猫爪抓住拖向嘴里 */
+        Game.toastT = 0;
+        var f1 = Game.fish[0];
+        f1.x = W * 0.56; f1.y = L.waterY + 30;
+        startJump(f1); f1.jt = f1.airT * 0.40; f1.splashed = true; f1.locked = false; f1.feint = false;
+        var f2 = Game.fish[1];
+        if (f2){ f2.x = W * 0.78; f2.y = L.waterY + 40; startJump(f2); f2.jt = f2.airT * 0.20; f2.splashed = true; f2.locked = false; f2.feint = false; }
+        catTake(f1);
+        setTimeout(function(){ Game.timeScale = 0; }, 170);
+      } else if (pose === "clear"){
+        Game.toastT = 0;
+        Game.caught = Game.target; Game.catBones = 0; Game.crit = 2; Game.maxCombo = 5;
+        Game.resStars = 3; Game.level = lv;
+        save.stars = {1:3,2:3,3:3,4:3,5:3};
+        Game.mode = "clear"; Scene = "clear";
+      } else if (pose === "win"){
+        /* 差一条达标：手动抓一条应触发过关 */
+        Game.toastT = 0;
+        Game.caught = Game.target - 1;
+        catchFish(Game.fish[0], false);
+      } else if (pose === "over"){
+        /* 失败结算：时间归零 + 差目标 */
+        Game.toastT = 0;
+        Game.caught = Math.max(0, Game.target - 2); Game.catBones = 2; Game.maxCombo = 4;
+        Game.tLeft = 0;
+        endMatch("time");
+      } else if (pose === "map"){
+        Game.toastT = 0;
+        save.maxLevel = 7;
+        Game.mode = "play"; Scene = "map";
+      } else if (freeze > 0){
+        setTimeout(function(){ Game.timeScale = 0; }, freeze);
+      }
+      /* 额外：直接切到某个界面看排版（home / how / map / rank / shop / tut 不进） */
+      var sc = q.get("scene");
+      if (sc){
+        Game.mode = "home"; Scene = sc;
+        if (sc === "map") save.maxLevel = 7;
+        if (sc === "shop") { save.bones = 260; }
+        Game.timeScale = 0;
+      }
+    }catch(e){ document.title = "ERR:" + e.message; }
+  }, at);
+
+  if (q.get("probe")){
+    setTimeout(function(){
+      var steps = +(q.get("sim") || 0);
+      if (steps > 0) { for (var i = 0; i < steps; i++) update(0.05); }
+      document.title = "M=" + Game.mode + " sc=" + Scene +
+        " ov=" + (+Game.overDelay).toFixed(2) + " tl=" + (+Game.tLeft).toFixed(1) +
+        " caught=" + Game.caught + " tg=" + Game.target + " cb=" + Game.catBones +
+        " pen=" + Game.penalty + " total=" + Game.total;
+    }, at + 2500);
+  }
+
+  if (q.get("dbg")){
+    setTimeout(function(){
+      var c = document.getElementById("game");
+      var r = c.getBoundingClientRect();
+      var d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:0;top:0;z-index:99;background:#000;color:#0f0;font:11px monospace;padding:4px;white-space:pre";
+      d.textContent = "W=" + W + " H=" + H + " DPR=" + DPR + " S=" + UISCALE +
+        "\niw=" + window.innerWidth + " ih=" + window.innerHeight + " dpr=" + window.devicePixelRatio +
+        "\ncw=" + c.width + " ch=" + c.height + " rect=" + r.width + "x" + r.height;
+      document.body.appendChild(d);
+    }, 1200);
+  }
+})();
+</script>
+</body>
+</html>
+

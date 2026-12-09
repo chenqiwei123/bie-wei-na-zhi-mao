@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>不许抢我的鱼 · 本地预览</title>
+<style>
+  html,body{margin:0;height:100%;background:#1b1a18;overflow:hidden}
+  canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
+  #tip{position:fixed;left:0;bottom:6px;width:100%;text-align:center;color:rgba(255,255,255,.35);
+       font:12px/1.4 sans-serif;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="tip">本地预览：用浏览器打开，点屏幕即点击；排行榜在浏览器里不可用</div>
+<script>
+/* ---- 最小 wx 运行环境，只在浏览器预览时用 ---- */
+var store = {};
+window.wx = {
+  getSystemInfoSync: function () {
+    return { windowWidth: window.innerWidth, windowHeight: window.innerHeight, pixelRatio: window.devicePixelRatio || 1 };
+  },
+  createCanvas: function () {
+    var c = document.createElement('canvas');
+    document.body.appendChild(c);
+    return c;
+  },
+  getStorageSync: function (k) { return store[k] || ''; },
+  setStorageSync: function (k, v) { store[k] = v; },
+  onTouchStart: function (f) { window.__touch = f; },
+  onShareAppMessage: function () {},
+  showShareMenu: function () {},
+  shareAppMessage: function () { alert('浏览器里不能分享，真机才会拉起微信分享'); },
+  getOpenDataContext: function () { return { canvas: null, postMessage: function () {} }; },
+  setUserCloudStorage: function () {},
+  createRewardedVideoAd: null,
+  createWebAudioContext: function () {
+    try { return new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; }
+  }
+};
+/* 鼠标/触摸 -> 模拟 wx.onTouchStart */
+function fire(x, y) { if (window.__touch) window.__touch({ touches: [{ clientX: x, clientY: y }] }); }
+document.addEventListener('mousedown', function (e) { fire(e.clientX, e.clientY); });
+document.addEventListener('touchstart', function (e) {
+  var t = e.touches[0]; fire(t.clientX, t.clientY); e.preventDefault();
+}, { passive: false });
+</script>
+<script src="../game.js"></script>
+</body>
+</html>

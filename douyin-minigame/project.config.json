@@ -1,0 +1,17 @@
+{
+  "description": "不许抢我的鱼 · 水面抢鱼（抖音小游戏）",
+  "appid": "tt9031e68c0e41798601",
+  "projectname": "bie-wei-na-zhi-mao",
+  "compileType": "game",
+  "libVersion": "3.5.6",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "minifyJS": false,
+    "minifyWXML": false,
+    "minifyWXSS": false
+  },
+  "packOptions": {
+    "ignore": []
+  }
+}
