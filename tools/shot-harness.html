@@ -79,6 +79,9 @@ try{
   var freeze = +(q.get("freeze") || 0); // 冻结时间（相对进关）
   setTimeout(function(){
     try{
+      var cskin = q.get("cat"), fskin = q.get("fish");
+      if (cskin) { save.catSkin = cskin; if (save.owned && save.owned.cat.indexOf(cskin) < 0) save.owned.cat.push(cskin); }
+      if (fskin) { save.foodSkin = fskin; if (save.owned && save.owned.fish.indexOf(fskin) < 0) save.owned.fish.push(fskin); }
       startLevel(lv);
       if (lv <= 2) Game.hintT = 0;
       var tl = +(q.get("tleft") || 0);
