@@ -405,7 +405,8 @@ const CATS=[
   {id:"muscle",name:"肌肉猫",price:240,desc:"爪比脑袋还大"},
   {id:"sakura",name:"樱花猫",price:300,desc:"猫耳发箍，元气满格"},
   {id:"neon",name:"电玩猫",price:360,desc:"耳机一戴，抢鱼像打排位"},
-  {id:"mecha",name:"机甲猫",price:420,desc:"银蓝装甲，护目镜还没摘"}
+  {id:"mecha",name:"机甲猫",price:420,desc:"银蓝装甲，护目镜还没摘"},
+  {id:"bomb",name:"爆弹猫",price:480,desc:"猫耳头巾，爪形炸弹挂胸前"}
 ];
 
 const FOODS=[
@@ -429,7 +430,11 @@ const SKIN={
   neon:{fur:"#8FE6DA",shade:"#4FBDB2",light:"#D6FBF5",line:P.ink,
     headset:true,blush:true,cape:"#2E3F6B",bell:"#FF7BD0",collar:"#EAF9FF"},
   mecha:{fur:"#C9D6E3",shade:"#8FA2B4",light:"#EDF4FA",line:P.ink,
-    visor:true,cape:"#3B4A5C",bell:"#FF9A3D",collar:"#DCE7F0"}
+    visor:true,cape:"#3B4A5C",bell:"#FF9A3D",collar:"#DCE7F0"},
+  /* 爆弹猫：猫耳头巾 + 金护目镜 + 火焰刘海 + 棕红皮夹克 + 虎斑尾（原创化重绘） */
+  bomb:{fur:"#F08A3C",shade:"#C05F22",light:"#FFC98A",line:P.ink,
+    hood:true,ruff:true,goggle:true,cheek:true,stripeTail:true,
+    jacket:"#5A382B",trim:"#D8A64E",boots:"#3E2C22",pawBomb:true}
 };
 
 const CAPTIONS=["猫的耐心是有限的","再拦一下试试","它已经不认识自己了","这条鱼干我记住了","别拦了，我不吃了","猫生第一次被拒绝","还是我的尾巴好追","你赢了，但我不承认"];
@@ -1009,6 +1014,20 @@ function drawFishArt(r,sk,lw){
   c.fillStyle="rgba(255,255,255,.9)"; c.fill();
 }
 
+function bezAt(p,t){
+  const u=1-t;
+  return [
+    u*u*u*p[0][0]+3*u*u*t*p[1][0]+3*u*t*t*p[2][0]+t*t*t*p[3][0],
+    u*u*u*p[0][1]+3*u*u*t*p[1][1]+3*u*t*t*p[2][1]+t*t*t*p[3][1]
+  ];
+}
+function bezDir(p,t){
+  const u=1-t;
+  return [
+    3*u*u*(p[1][0]-p[0][0])+6*u*t*(p[2][0]-p[1][0])+3*t*t*(p[3][0]-p[2][0]),
+    3*u*u*(p[1][1]-p[0][1])+6*u*t*(p[2][1]-p[1][1])+3*t*t*(p[3][1]-p[2][1])
+  ];
+}
 function drawCat(S,skinId){
   const k=SKIN[skinId]||SKIN.orange;
   const c=ctx;
@@ -1019,6 +1038,8 @@ function drawCat(S,skinId){
   const squash=S.squash||1;
   c.save();
   c.scale(1/squash,squash);
+  /* 呼吸：整体轻微上下，表演动作时不加 */
+  if(Game.mode!=="perform") c.translate(0,Math.sin(Game.t*2.4)*1.9);
 
   /* 尾巴 */
   const tp=S.tailPhase||0, ta=(S.tailAmp===undefined?.5:S.tailAmp);
@@ -1029,10 +1050,24 @@ function drawCat(S,skinId){
   c.bezierCurveTo(-78,-30+Math.sin(tp)*22*ta, -96,-80+Math.cos(tp*1.1)*26*ta, -74,-112+Math.sin(tp*.9)*18*ta);
   c.stroke();
   c.strokeStyle=k.fur; c.lineWidth=10;
+  const tp0=[-38,-32], tp1=[-78,-30+Math.sin(tp)*22*ta], tp2=[-96,-80+Math.cos(tp*1.1)*26*ta], tp3=[-74,-112+Math.sin(tp*.9)*18*ta];
   c.beginPath();
-  c.moveTo(-38,-32);
-  c.bezierCurveTo(-78,-30+Math.sin(tp)*22*ta, -96,-80+Math.cos(tp*1.1)*26*ta, -74,-112+Math.sin(tp*.9)*18*ta);
+  c.moveTo(tp0[0],tp0[1]);
+  c.bezierCurveTo(tp1[0],tp1[1], tp2[0],tp2[1], tp3[0],tp3[1]);
   c.stroke();
+  if(k.stripeTail){
+    const pts=[tp0,tp1,tp2,tp3];
+    c.save(); c.strokeStyle="#A9501A"; c.lineWidth=5.6; c.lineCap="round";
+    [.22,.42,.62,.81].forEach(function(q){
+      const p=bezAt(pts,q), d=bezDir(pts,q), len=Math.hypot(d[0],d[1])||1;
+      const nx=-d[1]/len, ny=d[0]/len;
+      c.beginPath();
+      c.moveTo(p[0]-nx*6.2,p[1]-ny*6.2);
+      c.lineTo(p[0]+nx*6.2,p[1]+ny*6.2);
+      c.stroke();
+    });
+    c.restore();
+  }
   c.restore();
 
   /* 后腿 */
@@ -1044,6 +1079,13 @@ function drawCat(S,skinId){
   // 脚趾缝
   c.beginPath(); c.moveTo(-28,-10); c.lineTo(-28,-2); c.moveTo(-20,-12); c.lineTo(-20,-2);
   c.strokeStyle="rgba(36,28,24,.45)"; c.lineWidth=2; c.stroke();
+  /* 爆弹猫：皮靴 */
+  if(k.boots){
+    c.beginPath(); c.ellipse(-22,-8,22,12,0,0,TAU);
+    c.fillStyle=k.boots; c.fill(); c.strokeStyle=ink; c.lineWidth=2.8; c.stroke();
+    c.beginPath(); c.moveTo(-33,-15); c.lineTo(-8,-15);
+    c.strokeStyle=k.trim; c.lineWidth=2.6; c.stroke();
+  }
 
   /* 小披风：画在身体后面，飘一点 */
   if(k.cape){
@@ -1090,6 +1132,38 @@ function drawCat(S,skinId){
   c.save(); c.globalAlpha=.13; c.fillStyle="#000";
   c.beginPath(); c.ellipse(-26,-44,20,34,-.2,0,TAU); c.fill(); c.restore();
 
+  /* 爆弹猫：棕红皮夹克 + 米色内衬 + 胸前爪形徽章 */
+  if(k.jacket){
+    c.save();
+    c.beginPath();
+    c.moveTo(-42,-110); c.quadraticCurveTo(-6,-102,35,-108);
+    c.lineTo(38,-58); c.quadraticCurveTo(0,-46,-40,-62);
+    c.closePath();
+    c.fillStyle=k.jacket; c.fill();
+    c.lineWidth=2.8; c.strokeStyle=ink; c.stroke();
+    /* 肩线 */
+    c.beginPath(); c.moveTo(-38,-104); c.quadraticCurveTo(-4,-96,32,-102);
+    c.strokeStyle=k.trim; c.lineWidth=2.6; c.stroke();
+    /* 米色内衬 */
+    c.beginPath();
+    c.moveTo(8,-100); c.quadraticCurveTo(20,-97,29,-101);
+    c.lineTo(31,-71); c.quadraticCurveTo(18,-64,8,-71);
+    c.closePath(); c.fillStyle="#E9DBC2"; c.fill();
+    c.strokeStyle="rgba(36,28,24,.35)"; c.lineWidth=1.4; c.stroke();
+    /* 拉链 */
+    c.beginPath(); c.moveTo(-3,-100); c.lineTo(-3,-54);
+    c.strokeStyle=k.trim; c.lineWidth=3; c.stroke();
+    if(k.pawBomb){
+      c.translate(22,-84);
+      c.beginPath(); c.arc(0,0,9.4,0,TAU); c.fillStyle="#F6F1E6"; c.fill();
+      c.lineWidth=2.2; c.strokeStyle=ink; c.stroke();
+      [[0,4,3.1],[-5.4,-2.4,2], [0,-4.4,2], [5.4,-2.4,2]].forEach(function(p){
+        c.beginPath(); c.arc(p[0],p[1],p[2],0,TAU); c.fillStyle="#E7B3A6"; c.fill();
+      });
+    }
+    c.restore();
+  }
+
   /* 前腿（近侧） */
   const fa=S.frontAngle===undefined?0:S.frontAngle;
   const lw2=k.muscle?13:9;
@@ -1111,18 +1185,53 @@ function drawCat(S,skinId){
   }
   c.restore();
 
+  /* 爆弹猫：白色毛领 */
+  if(k.ruff){
+    c.save();
+    c.beginPath();
+    for(let i=0;i<7;i++){
+      const fx=-24+i*8.4;
+      c.moveTo(fx+6.6,-106); c.arc(fx,-106,6.6,0,TAU);
+    }
+    c.fillStyle="#F6F1E6"; c.fill();
+    c.lineWidth=2.4; c.strokeStyle="rgba(36,28,24,.55)"; c.stroke();
+    c.restore();
+  }
+
   /* 头 */
   const hx=6, hy=-152, hr=38;
   c.save();
   c.translate(hx,hy); c.rotate(S.headTilt||0);
+  /* 爆弹猫：头巾后脑（先画，被头挡住只露出上缘） */
+  if(k.hood){
+    c.beginPath(); c.ellipse(0,-6,hr*1.15,hr*1.06,0,Math.PI*.94,TAU);
+    c.fillStyle="#F3EDDF"; c.fill();
+    c.strokeStyle=ink; c.lineWidth=3.2; c.stroke();
+    /* 脑后的系带 */
+    c.save();
+    c.beginPath(); c.moveTo(-hr*1.03,-18); c.quadraticCurveTo(-hr*1.3,-6,-hr*1.18,6);
+    c.quadraticCurveTo(-hr*1.1,-4,-hr*.92,-12); c.closePath();
+    c.fillStyle="#F6F1E6"; c.fill();
+    c.strokeStyle="rgba(36,28,24,.5)"; c.lineWidth=1.8; c.stroke();
+    c.restore();
+  }
   // 耳朵
   const earBack=S.earBack||0;
   [[-1,-1],[1,1]].forEach(([sgn])=>{
     c.save(); c.translate(sgn*25,-26); c.rotate(sgn*(.16+earBack*.5));
-    c.beginPath(); c.moveTo(-15,6); c.lineTo(2,-32); c.lineTo(15,4); c.closePath();
-    c.fillStyle=k.fur; c.fill(); c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
-    c.beginPath(); c.moveTo(-7,2); c.lineTo(2,-20); c.lineTo(9,1); c.closePath();
-    c.fillStyle=P.pink; c.fill();
+    c.beginPath();
+    if(k.hood){ c.moveTo(-19,6); c.lineTo(2,-40); c.lineTo(19,4); }
+    else { c.moveTo(-15,6); c.lineTo(2,-32); c.lineTo(15,4); }
+    c.closePath();
+    c.fillStyle=k.hood?"#F6F1E6":k.fur; c.fill();
+    c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
+    c.beginPath(); c.moveTo(-8,2); c.lineTo(2,-21); c.lineTo(10,1); c.closePath();
+    c.fillStyle=k.hood?"#E4D9C4":P.pink; c.fill();
+    if(k.hood){
+      c.beginPath(); c.moveTo(-11,4); c.quadraticCurveTo(1,-16,13,2);
+      c.setLineDash([3,4]); c.strokeStyle="rgba(36,28,24,.30)"; c.lineWidth=1.4; c.stroke();
+      c.setLineDash([]);
+    }
     c.restore();
   });
   // 头型
@@ -1133,6 +1242,52 @@ function drawCat(S,skinId){
     c.beginPath();
     c.ellipse(0,0,hr,hr*.92,0,0,TAU);
     c.fillStyle=k.fur; c.fill(); c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
+  }
+  /* 爆弹猫：火焰刘海 + 头巾帽檐 + 金护目镜 */
+  if(k.hood){
+    c.save();
+    c.fillStyle="#FFB24A"; c.strokeStyle=ink; c.lineWidth=2.4;
+    [[-32,-12,-24,-52,-6,-14],[-10,-14,0,-64,12,-14],[10,-14,26,-50,30,-12],
+     [-20,-10,-16,-30,-4,-12],[4,-10,12,-32,20,-10]].forEach(function(sp){
+      c.beginPath();
+      c.moveTo(sp[0],sp[1]);
+      c.quadraticCurveTo(sp[2],sp[3],sp[4],sp[5]);
+      c.closePath(); c.fill(); c.stroke();
+    });
+    /* 额前碎发 */
+    c.fillStyle=k.shade;
+    c.beginPath(); c.moveTo(-14,-12); c.quadraticCurveTo(-6,-22,2,-12); c.closePath(); c.fill();
+    c.restore();
+    c.save();
+    c.beginPath();
+    c.moveTo(-hr*.99,-18);
+    c.quadraticCurveTo(0,-32,hr*.99,-18);
+    c.lineTo(hr*.99,-7);
+    c.quadraticCurveTo(0,-19,-hr*.99,-7);
+    c.closePath();
+    c.fillStyle="#F6F1E6"; c.fill();
+    c.strokeStyle=ink; c.lineWidth=2.8; c.stroke();
+    c.beginPath(); c.moveTo(-hr*.9,-12); c.quadraticCurveTo(0,-23,hr*.9,-12);
+    c.setLineDash([4,5]); c.strokeStyle="rgba(36,28,24,.34)"; c.lineWidth=1.6; c.stroke();
+    c.setLineDash([]);
+    c.restore();
+    c.save();
+    /* 额带 */
+    c.beginPath(); c.moveTo(-hr*1.00,-34); c.quadraticCurveTo(0,-42,hr*1.00,-34);
+    c.strokeStyle="#6B4630"; c.lineWidth=6; c.stroke();
+    c.beginPath(); c.moveTo(-hr*1.00,-34); c.quadraticCurveTo(0,-42,hr*1.00,-34);
+    c.strokeStyle="rgba(36,28,24,.55)"; c.lineWidth=2.2; c.stroke();
+    [[-14,-35],[19,-35]].forEach(function(g){
+      c.beginPath(); c.arc(g[0],g[1],9.6,0,TAU);
+      c.fillStyle=k.trim; c.fill();
+      c.strokeStyle=ink; c.lineWidth=2.4; c.stroke();
+      c.beginPath(); c.arc(g[0],g[1],6.6,0,TAU);
+      c.fillStyle="#7FD8EA"; c.fill();
+      c.strokeStyle="rgba(36,28,24,.35)"; c.lineWidth=1.4; c.stroke();
+      c.beginPath(); c.arc(g[0]-2,g[1]-2.4,2.4,0,TAU);
+      c.fillStyle="rgba(255,255,255,.9)"; c.fill();
+    });
+    c.restore();
   }
 
   /* 元气猫：猫耳发箍 + 呆毛 / 耳机 / 护目镜 */
@@ -1196,6 +1351,15 @@ function drawCat(S,skinId){
   c.beginPath(); c.moveTo(2,6); c.lineTo(12,6); c.lineTo(7,13); c.closePath();
   c.fillStyle=P.nose; c.fill(); c.strokeStyle=ink; c.lineWidth=2.4; c.stroke();
 
+  /* 爆弹猫：两颊猫须纹 */
+  if(k.cheek){
+    c.save(); c.strokeStyle=k.shade; c.lineWidth=3.2; c.lineCap="round";
+    [[-40,0],[-37,7],[-33,14],[41,0],[38,7],[34,14]].forEach(function(p,i){
+      c.beginPath(); c.moveTo(p[0],p[1]); c.lineTo(p[0]+(p[0]<0?5:-5),p[1]+3); c.stroke();
+    });
+    c.restore();
+  }
+
   drawFace(c,S,ink);
 
   // 胡须
@@ -1226,7 +1390,7 @@ function drawCat(S,skinId){
 
 function drawFace(c,S,ink){
   const ex1=-10, ex2=26, ey=-4;
-  const eye=S.eye||"half";
+  const eye=(S.blinkT>0)?"closed":(S.eye||"half");
   const pupil=S.pupil===undefined?1:S.pupil;
 
   const eyeShape=(x,side)=>{
@@ -3493,12 +3657,23 @@ function update(dt){
   // 猫的情绪插值
   const c=Game.cat,t=Game.catT;
   c.tailAmp=lerp(c.tailAmp,t.tailAmp,.12);
-  c.earBack=lerp(c.earBack,t.earBack,.12);
+  c.earBack=lerp(c.earBack,t.earBack+(Game.earTwitch>0?.30:0),.14);
   c.headTilt=lerp(c.headTilt,t.headTilt,.14);
   c.pupil=lerp(c.pupil,t.pupil,.25);
   c.frontAngle=lerp(c.frontAngle,t.frontAngle,.18);
   c.tailPhase+=dt*(2.4+c.tailAmp*7);
   c.squash=1+Math.sin(Game.t*2.4)*.012;
+  /* 眨眼 */
+  Game.blinkWait=(Game.blinkWait===undefined?rand(1.2,3.4):Game.blinkWait)-dt;
+  if(Game.blinkWait<=0){
+    Game.blinkWait=rand(3.1,5.8);
+    if(Game.mode!=="perform") c.blinkT=.13;
+  }
+  if(c.blinkT>0) c.blinkT=Math.max(0,c.blinkT-dt);
+  /* 耳朵偶尔抽一下 */
+  Game.earWait=(Game.earWait===undefined?rand(2,4):Game.earWait)-dt;
+  if(Game.earWait<=0){ Game.earWait=rand(2.6,5.4); Game.earTwitch=.18; }
+  if(Game.earTwitch>0) Game.earTwitch=Math.max(0,Game.earTwitch-dt);
   Game.comboPop=Math.min(1,Game.comboPop+dt*3.2);
   Game.missPop=Math.min(1,Game.missPop+dt*3.2);
   Game.basketPop=Math.min(1,Game.basketPop+dt*3.2);

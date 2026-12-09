@@ -2,7 +2,7 @@
 
 一份源码，同时产出微信 / 抖音 / 支付宝三个小游戏包，外加一个可直接装到桌面的网页版（PWA）。
 
-- 当前版本：**v1.1.9**（2026-12）
+- 当前版本：**v1.2.0**（2026-12）
 - 线上网页版：https://chenqiwei123.github.io/bie-wei-na-zhi-mao/
 - 微信小游戏 AppID：`wx75e45c204e4b3cae`
 - 源码分支 `source`，发布分支 `main`（GitHub Pages 根）
@@ -37,7 +37,7 @@ portal/                  构建产物：网页平台提交包
 
 ---
 
-## 功能清单（v1.1.9）
+## 功能清单（v1.2.0）
 
 ### 一、核心玩法
 
@@ -86,7 +86,7 @@ portal/                  构建产物：网页平台提交包
 - **结算页**给出下一关的具体预告（关卡名 + 一句新机制提示），把「再来一局」变成「想知道下一关什么样」。
 - 结算页三小按钮：`刷三星/重打本关`、`晒成绩`、`路线`。
 
-### 五、皮肤（7 猫 × 7 鱼）
+### 五、皮肤（8 猫 × 7 鱼）
 
 猫皮肤（`CATS`）：
 
@@ -99,6 +99,7 @@ portal/                  构建产物：网页平台提交包
 | 樱花猫 | 300 | 猫耳发箍 + 呆毛 + 腮红 + 紫披风 + 铃铛 |
 | 电玩猫 | 360 | 耳机 + 耳罩灯 + 深蓝披风 + 粉铃铛 |
 | 机甲猫 | 420 | 银蓝装甲 + 侧板 + 天线 + 橙铃铛 |
+| 爆弹猫 | 480 | 白色猫耳头巾 + 金护目镜 + 火焰刘海 + 棕红皮夹克 + 虎斑尾 + 皮靴 |
 
 > 造型说明：全部为 Canvas 手绘的**原创「元气猫」结构语言**（发箍/呆毛/腮红/披风/铃铛/耳机/护目镜），不复制任何商业游戏角色，避免 IP 与审核风险。
 
@@ -120,6 +121,7 @@ portal/                  构建产物：网页平台提交包
 ### 六、表现层
 
 - 全 Canvas 手绘：猫（尾巴/腿/身体/头/耳/口鼻/胡须 + 皮肤配件）、鱼（背/腹/鳍/瞳孔）、猫爪影、水花、涟漪。
+- 猫的待机动画：呼吸整体浮动（±1.9 px）、随机眨眼（3.1–5.8 s 一次，0.13 s）、耳朵随机抽动、尾巴摆动（含虎斑分节）。表演动作期间自动关闭眨眼与浮动，避免抖动。
 - 音效：WebAudio 实时合成（点中、连击、猫抢、挣脱、过关、点击），微信端可用；抖音/支付宝降级静音。
 - 教学配音：`tut_t1..t4.mp3` 四段引导语音 + 图文引导页（`HOW_RULES` 7 条规则）。
 - 开局横幅：每关进关 1.5 s 冻结水面，居中偏上（HUD 下方 104 px）显示「第 N 关 · 章节 / 关卡名 / 一句新机制提示」，不遮挡猫脸。
@@ -170,7 +172,7 @@ node tools/verify.mjs wx
 node tools/verify.mjs tt
 node tools/verify.mjs my
 # 3. 出五端包，顺手把版本号往前推
-node build.mjs --version 1.1.9
+node build.mjs --version 1.2.0
 # 4. 分别上传
 ```
 
@@ -197,7 +199,7 @@ node tools/publish.mjs --no-build # 只发布现有 pwa/
 
 ## 上传
 
-- 微信：`& "路径\微信web开发者工具\cli.bat" upload --project .\wechat-minigame -v 1.1.9 -d "说明"`
+- 微信：`& "路径\微信web开发者工具\cli.bat" upload --project .\wechat-minigame -v 1.2.0 -d "说明"`
 - 抖音：抖音开发者工具打开 `douyin-minigame` 点「上传」（命令行 `tmg upload`，需先 `tmg login`）
 - 支付宝：支付宝开发者工具打开 `alipay-minigame`，填 AppID 后上传
 
@@ -220,7 +222,7 @@ harness 参数：`lv` 关卡、`pose`（`play/air/clear/catch/over/win`）、`sc
 ```powershell
 node build.mjs --only portal          # 产出 portal/（index.html 在根，无 SW、无 manifest）
 node tools/serve.mjs 8124 portal      # 本地预览 http://127.0.0.1:8124/
-Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.1.9.zip -Force
+Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.2.0.zip -Force
 ```
 
 `src/portal/index.html` 与 PWA 外壳同源，区别是：不注册 Service Worker、不带 manifest、加 CrazyGames SDK v3。`src/game.js` 里的 `Portal` 模块只在 `window.__BFM_PORTAL__` 存在时生效，接 `loadingStart/Stop`、`gameplayStart/Stop`、`happytime`、`midgame`（120 秒节流）、`rewarded`（失败续时）；SDK 缺失或被拦时全部静默降级。
