@@ -21,7 +21,7 @@ function BlobSha([byte[]]$bytes) {
   return ([BitConverter]::ToString($sha.ComputeHash($all)) -replace '-','').ToLower()
 }
 
-$skipDirs = @('.git','node_modules','dist','_shots','_shots2','_shots3','srcclone')
+$skipDirs = @('.git','node_modules','dist','_shots','srcclone','_fortify','qa')
 
 function PushDir([string]$branch, [string]$dir, [string]$msg, [string]$prefix) {
   $head = Api "GET" "/repos/$owner/$repo/git/ref/heads/$branch"
@@ -34,7 +34,7 @@ function PushDir([string]$branch, [string]$dir, [string]$msg, [string]$prefix) {
   $files = Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object {
     $rel = $_.FullName.Substring($dir.Length + 1) -replace '\\','/'
     $bad = ($rel -split '/') | Where-Object { $skipDirs -contains $_ }
-    (-not $bad) -and ($rel -notmatch '\.bak') -and ($rel -notmatch '(^|/)\.')
+    (-not $bad) -and ($rel -notmatch '\.bak') -and ($rel -notmatch '^_shots\d+') -and ($rel -notmatch '^_diff_|^_j_') -and ($rel -notmatch '(^|/)\.')
   }
   foreach ($f in $files) {
     $rel = $f.FullName.Substring($dir.Length + 1) -replace '\\','/'
@@ -65,5 +65,5 @@ function PushDir([string]$branch, [string]$dir, [string]$msg, [string]$prefix) {
   Write-Host "$branch => $($commit.sha.Substring(0,7))  改动 $up / 删除 $del / 未变 $same"
 }
 
-PushDir "source" $root "feat: v1.1.9 双鱼错开0.2-0.6s、12关章节、首通与宝箱奖励、7猫7鱼皮肤、README功能清单" ""
-PushDir "main" "$root\pwa" "chore: 网页版 v1.1.9" ""
+PushDir "source" $root "feat: v1.2.1 好友榜上传/自榜高亮/刷新按钮、猫造型与眼睛重绘、README补排行榜与加固说明" ""
+PushDir "main" "$root\pwa" "chore: 网页版 v1.2.1" ""
