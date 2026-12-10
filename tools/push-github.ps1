@@ -65,5 +65,5 @@ function PushDir([string]$branch, [string]$dir, [string]$msg, [string]$prefix) {
   Write-Host "$branch => $($commit.sha.Substring(0,7))  改动 $up / 删除 $del / 未变 $same"
 }
 
-PushDir "source" $root "feat: v1.2.4 猫爪补三趾分缝与肉垫、鱼出水水花加强（白沫+双涟漪）" ""
-PushDir "main" "$root\pwa" "chore: 网页版 v1.2.4" ""
+PushDir "source" $root "feat: v1.2.5 微信包官方代码加固（水印+混淆L3）、README 补加固流程与报错对照" ""
+PushDir "main" "$root\pwa" "chore: 网页版 v1.2.5" ""
