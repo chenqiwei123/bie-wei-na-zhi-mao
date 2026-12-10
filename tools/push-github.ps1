@@ -65,5 +65,5 @@ function PushDir([string]$branch, [string]$dir, [string]$msg, [string]$prefix) {
   Write-Host "$branch => $($commit.sha.Substring(0,7))  改动 $up / 删除 $del / 未变 $same"
 }
 
-PushDir "source" $root "feat: v1.2.2 猫脸按矢量卡通猫重绘（圆眼浓眉/粉鼻/白吻/绿钉项圈金铃/白袜/浅尾尖）" ""
-PushDir "main" "$root\pwa" "chore: 网页版 v1.2.2" ""
+PushDir "source" $root "feat: v1.2.3 项圈放大下移、躯干肩宽腰收臀圆、呆毛替代额头竖纹、腮红归位" ""
+PushDir "main" "$root\pwa" "chore: 网页版 v1.2.3" ""
