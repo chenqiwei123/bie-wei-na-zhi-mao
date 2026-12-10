@@ -1561,7 +1561,15 @@ function drawArm(from,tip,w=15,fur=P.orangeL,ink=P.ink,curve=0,noPaw=false){
     c.translate(tip.x,tip.y); c.rotate(Math.atan2(tip.y-from.y,tip.x-from.x));
     c.fillStyle=fur; c.strokeStyle=ink; c.lineWidth=3;
     c.beginPath(); c.ellipse(0,0,w*.72,w*.62,0,0,TAU); c.fill(); c.stroke();
-    c.beginPath(); c.ellipse(-2,-w*.16,w*.5,w*.42,0,0,TAU);
+    /* 三根脚趾分缝 */
+    c.save();
+    c.strokeStyle="rgba(36,28,24,.30)"; c.lineWidth=1.7;
+    c.beginPath(); c.moveTo(-w*.38,w*.02); c.quadraticCurveTo(-w*.22,-w*.14,-w*.08,-w*.22);
+    c.moveTo(w*.38,w*.02); c.quadraticCurveTo(w*.22,-w*.14,w*.08,-w*.22);
+    c.stroke();
+    c.restore();
+    /* 肉垫 */
+    c.beginPath(); c.ellipse(-2,-w*.16,w*.46,w*.38,0,0,TAU);
     c.fillStyle=P.pink; c.fill();
   }
   c.restore();
@@ -1985,17 +1993,20 @@ function drawDuelCmp(cv2,count,kind){
 function withCtx(c,fn){ const old=ctx; ctx=c; try{ fn(); } finally { ctx=old; } }
 
 function spawnSplash(x,y,n=8){
-  const N=n||8;
+  const N=Math.max(6,Math.round((n||8)*1.6));
   for(let i=0;i<N;i++){
-    const a=-Math.PI/2+rand(-1.15,1.15), sp=rand(70,250)*L.cs;
+    const a=-Math.PI/2+rand(-1.28,1.28), sp=rand(60,300)*L.cs;
+    const foam=(i%4===0);
     particles.push({
-      x:x+rand(-9,9)*L.cs, y:y,
-      vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
-      r:rand(1.6,3.8)*L.cs, life:1, max:.45+rand(0,.35),
-      col:(i%3===0)?"#F7EBD6":"#CDEBE4"
+      x:x+rand(-12,12)*L.cs, y:y+rand(-2,2),
+      vx:Math.cos(a)*sp, vy:Math.sin(a)*sp*rand(.9,1.2),
+      r:(foam?rand(3.0,6.0):rand(1.5,3.4))*L.cs,
+      life:1, max:(foam?.34:.46)+rand(0,.34),
+      col:foam?"#FFFFFF":((i%3===0)?"#F7EBD6":"#CDEBE4")
     });
   }
-  spawnRipple(x,y,9*L.cs);
+  spawnRipple(x,y,11*L.cs);
+  spawnRipple(x,y,6*L.cs);
 }
 
 function spawnRipple(x,y,r){

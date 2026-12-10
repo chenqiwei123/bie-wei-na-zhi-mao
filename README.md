@@ -2,7 +2,7 @@
 
 一份源码，同时产出微信 / 抖音 / 支付宝三个小游戏包，外加一个可直接装到桌面的网页版（PWA）。
 
-- 当前版本：**v1.2.3**（2026-12）
+- 当前版本：**v1.2.4**（2026-12）
 - 线上网页版：https://chenqiwei123.github.io/bie-wei-na-zhi-mao/
 - 微信小游戏 AppID：`wx75e45c204e4b3cae`
 - 源码分支 `source`，发布分支 `main`（GitHub Pages 根）
@@ -37,7 +37,7 @@ portal/                  构建产物：网页平台提交包
 
 ---
 
-## 功能清单（v1.2.3）
+## 功能清单（v1.2.4）
 
 ### 一、核心玩法
 
@@ -106,6 +106,7 @@ portal/                  构建产物：网页平台提交包
 v1.2.2 的猫脸按**矢量卡通猫**的通用画法重做（不是临摹任何一张图）：白眼球 19.6×20.4 配大圆黑瞳和双高光、一对拱形浓眉、粉色圆角三角鼻、上下两瓣白吻 + 下巴、人中线与微笑嘴线；身体上加绿底菱形铆钉项圈 + 带高光金铃铛、前后脚奶白「白袜子」、尾根加粗并在尾尖接浅奶油色。
 
 v1.2.3 收口：项圈带加粗到 12 px 并下移 6 px（游戏实际尺寸下能看清绿带 + 4 颗菱形铆钉 + r12.4 金铃铛）；躯干轮廓改成「肩宽 - 腰收 - 臀圆」（左肩 -38、右肩 42、腰 42、底 29，底部加宽到 5 px 收口），胸毛块跟随新轮廓；删掉会和眉毛连成一条的额头竖纹，改为头顶三根短呆毛；腮红从白色口鼻上挪到两颊毛面。
+v1.2.4：猫爪爪面补三趾分缝与粉色肉垫（抢鱼时能看出是爪不是圆头）；鱼出水的水花加强——水珠数量 ×1.6、每 4 颗一颗大白沫泡、涟漪由 1 圈改 2 圈（11 px 与 6 px 同发）。
 
 鱼皮肤（`FOODS`）：
 
@@ -195,7 +196,7 @@ node tools/verify.mjs wx
 node tools/verify.mjs tt
 node tools/verify.mjs my
 # 3. 出五端包，顺手把版本号往前推
-node build.mjs --version 1.2.3
+node build.mjs --version 1.2.4
 # 4. 分别上传
 ```
 
@@ -222,7 +223,7 @@ node tools/publish.mjs --no-build # 只发布现有 pwa/
 
 ## 上传
 
-- 微信：`& "路径\微信web开发者工具\cli.bat" upload --project .\wechat-minigame -v 1.2.3 -d "说明"`
+- 微信：`& "路径\微信web开发者工具\cli.bat" upload --project .\wechat-minigame -v 1.2.4 -d "说明"`
 - 抖音：抖音开发者工具打开 `douyin-minigame` 点「上传」（命令行 `tmg upload`，需先 `tmg login`）
 - 支付宝：支付宝开发者工具打开 `alipay-minigame`，填 AppID 后上传
 
@@ -245,7 +246,7 @@ harness 参数：`lv` 关卡、`pose`（`play/air/clear/catch/over/win`）、`sc
 ```powershell
 node build.mjs --only portal          # 产出 portal/（index.html 在根，无 SW、无 manifest）
 node tools/serve.mjs 8124 portal      # 本地预览 http://127.0.0.1:8124/
-Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.2.3.zip -Force
+Compress-Archive -Path portal\* -DestinationPath dist\bfmcat-portal-v1.2.4.zip -Force
 ```
 
 `src/portal/index.html` 与 PWA 外壳同源，区别是：不注册 Service Worker、不带 manifest、加 CrazyGames SDK v3。`src/game.js` 里的 `Portal` 模块只在 `window.__BFM_PORTAL__` 存在时生效，接 `loadingStart/Stop`、`gameplayStart/Stop`、`happytime`、`midgame`（120 秒节流）、`rewarded`（失败续时）；SDK 缺失或被拦时全部静默降级。
