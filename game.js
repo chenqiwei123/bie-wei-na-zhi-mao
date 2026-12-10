@@ -1184,7 +1184,7 @@ function drawCat(S,skinId){
 
   /* 前腿（近侧） */
   const fa=S.frontAngle===undefined?0:S.frontAngle;
-  const lw2=k.muscle?13:9;
+  const lw2=k.muscle?13:11.5;
   c.save();
   c.translate(k.muscle?32:28,-62); c.rotate(fa);
   if(k.muscle){
@@ -1195,7 +1195,7 @@ function drawCat(S,skinId){
   c.lineTo(lw2+1,48); c.lineTo(-lw2-1,48); c.closePath();
   c.fillStyle=k.fur; c.fill();
   c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
-  c.beginPath(); c.ellipse(0,52,13+(k.muscle?4:0),8,0,0,TAU);
+  c.beginPath(); c.ellipse(0,52,14.5+(k.muscle?4:0),8.6,0,0,TAU);
   c.fillStyle=k.socks?"#FFFAF3":k.light; c.fill(); c.stroke();
   c.beginPath();
   c.moveTo(-6,53.5); c.lineTo(-6,58.5);
