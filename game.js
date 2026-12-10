@@ -1128,20 +1128,20 @@ function drawCat(S,skinId){
     c.fillStyle=P.belly; c.fill();
   }else{
     c.beginPath();
-    c.moveTo(-44,-22);
-    c.bezierCurveTo(-56,-64,-50,-100,-34,-116);
-    c.bezierCurveTo(-20,-128,4,-128,20,-118);
-    c.bezierCurveTo(38,-106,42,-78,40,-52);
-    c.bezierCurveTo(39,-30,32,-10,26,0);
-    c.bezierCurveTo(12,4,-4,4,-18,0);
-    c.bezierCurveTo(-32,-4,-40,-12,-44,-22);
+    c.moveTo(-48,-22);
+    c.bezierCurveTo(-60,-64,-56,-102,-38,-117);
+    c.bezierCurveTo(-22,-130,6,-130,22,-119);
+    c.bezierCurveTo(42,-107,45,-80,42,-56);
+    c.bezierCurveTo(41,-34,35,-10,29,1);
+    c.bezierCurveTo(14,5,-6,5,-21,1);
+    c.bezierCurveTo(-37,-4,-44,-12,-48,-22);
     c.closePath();
     c.fillStyle=k.fur; c.fill(); c.stroke();
     // 胸毛
     c.beginPath();
-    c.moveTo(12,-104); c.bezierCurveTo(34,-96,40,-64,30,-30);
-    c.bezierCurveTo(24,-18,16,-14,10,-16);
-    c.bezierCurveTo(4,-40,4,-76,12,-104);
+    c.moveTo(14,-106); c.bezierCurveTo(37,-98,43,-66,32,-31);
+    c.bezierCurveTo(26,-19,17,-15,11,-17);
+    c.bezierCurveTo(5,-42,5,-78,14,-106);
     c.closePath();
     c.fillStyle=P.belly; c.fill();
   }
@@ -1369,10 +1369,11 @@ function drawCat(S,skinId){
     c.beginPath(); c.ellipse(-8,-32,12,6,-.5,0,TAU); c.fill();
     c.restore();
   }else{
-    // 额头花纹
-    c.save(); c.globalAlpha=.8; c.strokeStyle=k.shade; c.lineWidth=4;
-    c.beginPath(); c.moveTo(-6,-32); c.lineTo(-6,-18);
-    c.moveTo(4,-34); c.lineTo(6,-18); c.stroke();
+    // 头顶三根小呆毛，替代原来的竖纹
+    c.save(); c.strokeStyle=k.shade; c.lineWidth=3.2; c.lineCap="round";
+    [[-8,-30,-12,-37],[1,-31,-1,-39],[9,-30,12,-36]].forEach(function(f){
+      c.beginPath(); c.moveTo(f[0],f[1]); c.quadraticCurveTo((f[0]+f[2])/2,f[3]-3,f[2],f[3]); c.stroke();
+    });
     c.restore();
   }
   // 口鼻部：两瓣白嘴上唇 + 下巴
@@ -1395,9 +1396,9 @@ function drawCat(S,skinId){
 
 
   /* 淡腮红 */
-  c.save(); c.globalAlpha=.18; c.fillStyle="#F2795E";
-  c.beginPath(); c.ellipse(-18,10,10,5.4,0,0,TAU); c.fill();
-  c.beginPath(); c.ellipse(32,10,10,5.4,0,0,TAU); c.fill();
+  c.save(); c.globalAlpha=.16; c.fillStyle="#F2795E";
+  c.beginPath(); c.ellipse(-20,-2,8.6,5,0,0,TAU); c.fill();
+  c.beginPath(); c.ellipse(33,-2,8.6,5,0,0,TAU); c.fill();
   c.restore();
   drawFace(c,S,ink,EYE_COL[skinId]||"#EFA15C");
 
@@ -1417,15 +1418,15 @@ function drawCat(S,skinId){
     c.save();
     /* 颈圈带 */
     const collarPath=function(){
-      c.beginPath(); c.moveTo(-16,-113); c.quadraticCurveTo(7,-102,28,-112);
+      c.beginPath(); c.moveTo(-19,-106); c.quadraticCurveTo(9,-92,32,-105);
       c.lineCap="round"; c.stroke();
     };
-    c.lineWidth=12.5; c.strokeStyle=ink; collarPath();
-    c.lineWidth=8; c.strokeStyle=k.collar||P.cream; collarPath();
+    c.lineWidth=17; c.strokeStyle=ink; collarPath();
+    c.lineWidth=12; c.strokeStyle=k.collar||P.cream; collarPath();
     /* 铆钉 */
     if(k.studs){
       c.fillStyle="#F4F1E4";
-      [[-9,-108,-.3],[0,-103,.2],[11,-102,.1],[21,-105,-.15]].forEach(function(s){
+      [[-11,-100,-.3],[0,-94,.2],[13,-93,.1],[25,-97,-.15]].forEach(function(s){
         c.save(); c.translate(s[0],s[1]); c.rotate(s[2]);
         c.beginPath(); c.moveTo(0,-3); c.lineTo(2.4,0); c.lineTo(0,3); c.lineTo(-2.4,0);
         c.closePath(); c.fill();
@@ -1434,13 +1435,13 @@ function drawCat(S,skinId){
       });
     }
     /* 金铃铛 */
-    c.beginPath(); c.arc(10,-103,9.6,0,TAU); c.fillStyle=k.bell; c.fill();
-    c.lineWidth=2.6; c.strokeStyle=ink; c.stroke();
-    c.beginPath(); c.arc(10,-103,9.6,Math.PI*1.05,Math.PI*1.55);
-    c.lineWidth=3; c.strokeStyle="rgba(255,255,255,.78)"; c.stroke();
-    c.beginPath(); c.moveTo(3.2,-103); c.lineTo(16.8,-103);
-    c.lineWidth=2; c.strokeStyle="rgba(36,28,24,.45)"; c.stroke();
-    c.beginPath(); c.arc(10,-98.2,2.2,0,TAU); c.fillStyle="rgba(36,28,24,.45)"; c.fill();
+    c.beginPath(); c.arc(11,-92,12.4,0,TAU); c.fillStyle=k.bell; c.fill();
+    c.lineWidth=3; c.strokeStyle=ink; c.stroke();
+    c.beginPath(); c.arc(11,-92,12.4,Math.PI*1.02,Math.PI*1.52);
+    c.lineWidth=3.6; c.strokeStyle="rgba(255,255,255,.8)"; c.stroke();
+    c.beginPath(); c.moveTo(2.5,-92); c.lineTo(19.5,-92);
+    c.lineWidth=2.4; c.strokeStyle="rgba(36,28,24,.45)"; c.stroke();
+    c.beginPath(); c.arc(11,-85.8,2.6,0,TAU); c.fillStyle="rgba(36,28,24,.45)"; c.fill();
     c.restore();
   }
 
