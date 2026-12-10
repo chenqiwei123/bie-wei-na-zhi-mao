@@ -420,9 +420,11 @@ const FOODS=[
 ];
 
 const SKIN={
-  orange:{fur:P.orange,shade:P.orangeD,light:P.orangeL,line:P.ink},
+  orange:{fur:P.orange,shade:P.orangeD,light:P.orangeL,line:P.ink,
+    collar:"#3FA34D",studs:true,bell:"#F5C542",socks:true,tailTip:"#F8E9D2"},
   bald:{fur:P.orange,shade:P.orangeD,light:P.orangeL,line:P.ink,bald:true},
-  blocky:{fur:"#D96B45",shade:"#B24E2C",light:"#EE8B63",line:P.ink,blocky:true},
+  blocky:{fur:"#D96B45",shade:"#B24E2C",light:"#EE8B63",line:P.ink,blocky:true,
+    collar:"#3FA34D",studs:true,bell:"#F5C542",socks:true,tailTip:"#F8E9D2"},
   muscle:{fur:"#C97A4A",shade:"#9E552F",light:"#E09A6C",line:P.ink,muscle:true},
   /* 元气猫三款：猫耳发箍 / 呆毛 / 腮红 / 小披风 / 铃铛，原创造型 */
   sakura:{fur:"#F0A8C6",shade:"#CE7DA0",light:"#FBD6E6",line:P.ink,
@@ -1077,6 +1079,12 @@ function drawCat(S,skinId){
     });
     c.restore();
   }
+  if(k.tailTip){
+    const pe=bezAt([tp0,tp1,tp2,tp3],.93);
+    c.beginPath(); c.arc(tp3[0],tp3[1],6.2,0,TAU);
+    c.fillStyle=k.tailTip; c.fill();
+    c.beginPath(); c.arc(pe[0],pe[1],5.6,0,TAU); c.fill();
+  }
   c.restore();
 
   /* 后腿 */
@@ -1084,7 +1092,7 @@ function drawCat(S,skinId){
   c.ellipse(-16,-26,30,26,0,0,TAU);
   c.fillStyle=k.fur; c.fill(); c.stroke();
   c.beginPath(); c.ellipse(-22,-6,20,10,0,0,TAU);
-  c.fillStyle=k.light; c.fill(); c.stroke();
+  c.fillStyle=k.socks?"#FFFAF3":k.light; c.fill(); c.stroke();
   // 脚趾缝
   c.beginPath(); c.moveTo(-28,-10); c.lineTo(-28,-2); c.moveTo(-20,-12); c.lineTo(-20,-2);
   c.strokeStyle="rgba(36,28,24,.45)"; c.lineWidth=2; c.stroke();
@@ -1142,9 +1150,9 @@ function drawCat(S,skinId){
   let bg1=c.createRadialGradient(-4,-74,3,-4,-74,44);
   bg1.addColorStop(0,"rgba(255,255,255,.24)"); bg1.addColorStop(1,"rgba(255,255,255,0)");
   c.fillStyle=bg1; c.beginPath(); c.ellipse(-4,-74,38,42,0,0,TAU); c.fill();
-  bg1=c.createRadialGradient(34,-34,2,34,-34,26);
-  bg1.addColorStop(0,"rgba(36,28,24,.10)"); bg1.addColorStop(1,"rgba(36,28,24,0)");
-  c.fillStyle=bg1; c.beginPath(); c.ellipse(30,-32,21,40,0,0,TAU); c.fill();
+  bg1=c.createRadialGradient(40,-40,2,40,-40,30);
+  bg1.addColorStop(0,"rgba(36,28,24,.07)"); bg1.addColorStop(1,"rgba(36,28,24,0)");
+  c.fillStyle=bg1; c.beginPath(); c.ellipse(36,-40,16,34,0,0,TAU); c.fill();
   c.restore();
 
   // 腮部阴影
@@ -1188,7 +1196,7 @@ function drawCat(S,skinId){
   c.fillStyle=k.fur; c.fill();
   c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
   c.beginPath(); c.ellipse(0,52,13+(k.muscle?4:0),8,0,0,TAU);
-  c.fillStyle=k.light; c.fill(); c.stroke();
+  c.fillStyle=k.socks?"#FFFAF3":k.light; c.fill(); c.stroke();
   c.beginPath();
   c.moveTo(-6,53.5); c.lineTo(-6,58.5);
   c.moveTo(0,54.5); c.lineTo(0,59.5);
@@ -1255,7 +1263,7 @@ function drawCat(S,skinId){
     c.fillStyle=k.fur; c.fill(); c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
   }else{
     c.beginPath();
-    c.ellipse(0,0,hr,hr*.92,0,0,TAU);
+    c.ellipse(0,2,hr*1.06,hr*.95,0,0,TAU);
     c.fillStyle=k.fur; c.fill(); c.strokeStyle=ink; c.lineWidth=3.4; c.stroke();
   }
   /* 爆弹猫：火焰刘海 + 头巾帽檐 + 金护目镜 */
@@ -1367,13 +1375,23 @@ function drawCat(S,skinId){
     c.moveTo(4,-34); c.lineTo(6,-18); c.stroke();
     c.restore();
   }
-  // 口鼻部
+  // 口鼻部：两瓣白嘴上唇 + 下巴
+  c.beginPath(); c.ellipse(-1,15,15.5,12.5,0,0,TAU); c.fillStyle="#FFFAF3"; c.fill();
+  c.beginPath(); c.ellipse(17,15,15.5,12.5,0,0,TAU); c.fillStyle="#FFFAF3"; c.fill();
+  c.beginPath(); c.ellipse(8,26,13.5,9,0,0,TAU); c.fillStyle="#FFFAF3"; c.fill();
+  // 人中线
+  c.beginPath(); c.moveTo(8,16.5); c.lineTo(8,21.5);
+  c.strokeStyle="rgba(36,28,24,.35)"; c.lineWidth=1.6; c.stroke();
+  // 粉鼻：圆角三角
   c.beginPath();
-  c.ellipse(6,16,24,17,0,0,TAU);
-  c.fillStyle="#FDF0DF"; c.fill();
-  // 鼻
-  c.beginPath(); c.moveTo(2,6); c.lineTo(12,6); c.lineTo(7,13); c.closePath();
-  c.fillStyle=P.nose; c.fill(); c.strokeStyle=ink; c.lineWidth=2.4; c.stroke();
+  c.moveTo(3.4,4.2); c.lineTo(13.6,4.2);
+  c.quadraticCurveTo(14.2,10.4,8.5,13.2);
+  c.quadraticCurveTo(2.8,10.4,3.4,4.2);
+  c.closePath();
+  c.fillStyle="#F2919B"; c.fill();
+  c.strokeStyle="rgba(36,28,24,.55)"; c.lineWidth=1.8; c.stroke();
+  c.beginPath(); c.ellipse(6.2,6.6,3.1,1.8,-.4,0,TAU);
+  c.fillStyle="rgba(255,255,255,.85)"; c.fill();
 
 
   /* 淡腮红 */
@@ -1387,22 +1405,42 @@ function drawCat(S,skinId){
   c.save(); c.strokeStyle="rgba(36,28,24,.7)"; c.lineWidth=1.8;
   const wk=S.whisk||0;
   [1,-1].forEach(function(sgn){
-    [[14,0],[18,1],[22,2]].forEach(function(q,i){
+    [[13,-2],[17,0],[21,2]].forEach(function(q,i){
       const y=q[0];
-      c.beginPath(); c.moveTo(6+sgn*18,y);
-      c.quadraticCurveTo(6+sgn*36,y-4+i*3,6+sgn*50,y-6+i*7+wk*4);
+      c.beginPath(); c.moveTo(6+sgn*20,y);
+      c.quadraticCurveTo(6+sgn*30,y+q[1]+i*2,6+sgn*42,y+q[1]-3+i*6+wk*4);
       c.stroke();
     });
   });
   /* 铃铛项圈 */
   if(k.bell){
     c.save();
-    c.beginPath(); c.moveTo(-12,-116); c.quadraticCurveTo(6,-108,24,-116);
-    c.lineWidth=3.4; c.strokeStyle=k.collar||P.cream; c.stroke();
-    c.beginPath(); c.arc(7,-110,6,0,TAU);
-    c.fillStyle=k.bell; c.fill(); c.lineWidth=2.2; c.strokeStyle=ink; c.stroke();
-    c.beginPath(); c.moveTo(4,-110); c.lineTo(10,-110);
-    c.lineWidth=1.6; c.strokeStyle="rgba(36,28,24,.55)"; c.stroke();
+    /* 颈圈带 */
+    const collarPath=function(){
+      c.beginPath(); c.moveTo(-16,-113); c.quadraticCurveTo(7,-102,28,-112);
+      c.lineCap="round"; c.stroke();
+    };
+    c.lineWidth=12.5; c.strokeStyle=ink; collarPath();
+    c.lineWidth=8; c.strokeStyle=k.collar||P.cream; collarPath();
+    /* 铆钉 */
+    if(k.studs){
+      c.fillStyle="#F4F1E4";
+      [[-9,-108,-.3],[0,-103,.2],[11,-102,.1],[21,-105,-.15]].forEach(function(s){
+        c.save(); c.translate(s[0],s[1]); c.rotate(s[2]);
+        c.beginPath(); c.moveTo(0,-3); c.lineTo(2.4,0); c.lineTo(0,3); c.lineTo(-2.4,0);
+        c.closePath(); c.fill();
+        c.strokeStyle="rgba(36,28,24,.35)"; c.lineWidth=1; c.stroke();
+        c.restore();
+      });
+    }
+    /* 金铃铛 */
+    c.beginPath(); c.arc(10,-103,9.6,0,TAU); c.fillStyle=k.bell; c.fill();
+    c.lineWidth=2.6; c.strokeStyle=ink; c.stroke();
+    c.beginPath(); c.arc(10,-103,9.6,Math.PI*1.05,Math.PI*1.55);
+    c.lineWidth=3; c.strokeStyle="rgba(255,255,255,.78)"; c.stroke();
+    c.beginPath(); c.moveTo(3.2,-103); c.lineTo(16.8,-103);
+    c.lineWidth=2; c.strokeStyle="rgba(36,28,24,.45)"; c.stroke();
+    c.beginPath(); c.arc(10,-98.2,2.2,0,TAU); c.fillStyle="rgba(36,28,24,.45)"; c.fill();
     c.restore();
   }
 
@@ -1426,19 +1464,16 @@ function drawFace(c,S,ink,iris){
     }else if(eye==="half"){
       // 半睁：上眼睑压下来
       c.save();
-      c.beginPath(); c.ellipse(x,ey,10.2,7.6,0,0,TAU);
-      c.fillStyle="#FFFCF2"; c.fill();
+      c.beginPath(); c.ellipse(x,ey,9.8,10.2,0,0,TAU);
+      c.fillStyle="#FFFFFF"; c.fill();
       c.lineWidth=2; c.strokeStyle=ink; c.stroke();
-      const ix=x+pupil*1.0;
-      c.beginPath(); c.arc(ix,ey+0.8,6.2,0,TAU);
-      c.fillStyle=IRIS; c.fill();
-      c.beginPath(); c.ellipse(ix,ey+0.9,2.9*pupil,5.1,0,0,TAU);
-      c.fillStyle=ink; c.fill();
-      c.beginPath(); c.arc(ix-2.3,ey-1.5,2.1,0,TAU);
-      c.fillStyle="rgba(255,255,255,.96)"; c.fill();
-      /* 上眼睑：只一条细弧，压住眼球上沿 */
-      c.beginPath(); c.moveTo(x-9.6,ey-3.4); c.quadraticCurveTo(x,ey-9.6,x+9.6,ey-3.4);
-      c.lineWidth=1.7; c.strokeStyle=ink; c.lineCap="round"; c.stroke();
+      const ix=x+pupil*1.1;
+      c.beginPath(); c.arc(ix,ey+1,4.8,0,TAU); c.fillStyle=ink; c.fill();
+      c.beginPath(); c.arc(ix-1.7,ey-1,1.9,0,TAU); c.fillStyle="#FFFFFF"; c.fill();
+      c.beginPath(); c.arc(ix+1.9,ey+3,1.1,0,TAU); c.fillStyle="rgba(255,255,255,.92)"; c.fill();
+      /* 虹膜色小环，皮肤辨识用 */
+      c.beginPath(); c.arc(ix,ey+1,4.8,0,TAU);
+      c.lineWidth=1.6; c.strokeStyle=IRIS; c.globalAlpha=.55; c.stroke(); c.globalAlpha=1;
       c.restore();
     }else if(eye==="wide"){
       c.beginPath(); c.ellipse(x,ey,10.6,11,0,0,TAU);
@@ -1468,6 +1503,14 @@ function drawFace(c,S,ink,iris){
     }
   };
   // 眉毛
+  if(eye!=="angry"&&!S.brows&&eye!=="closed"&&eye!=="happy"&&eye!=="squint"){
+    c.save(); c.strokeStyle=ink; c.lineCap="round";
+    c.beginPath(); c.moveTo(ex1-9.6,ey-14.6); c.quadraticCurveTo(ex1-1,ey-21,ex1+9.6,ey-14.2);
+    c.lineWidth=4.4; c.stroke();
+    c.beginPath(); c.moveTo(ex2-9.6,ey-14.2); c.quadraticCurveTo(ex2+1,ey-21,ex2+9.6,ey-14.6);
+    c.lineWidth=4.4; c.stroke();
+    c.restore();
+  }
   if(eye==="angry"||S.brows){
     c.strokeStyle=ink; c.lineWidth=3.4;
     c.beginPath(); c.moveTo(ex1-9,ey-13); c.lineTo(ex1+9,ey-8); c.stroke();
@@ -1480,7 +1523,7 @@ function drawFace(c,S,ink,iris){
   const m=S.mouth||"flat";
   c.strokeStyle=ink; c.lineWidth=2.6; c.lineCap="round";
   if(m==="flat"){
-    c.beginPath(); c.moveTo(2,22); c.quadraticCurveTo(7,25,12,22); c.stroke();
+    c.beginPath(); c.moveTo(1,21.5); c.quadraticCurveTo(8,27.5,16,21.5); c.stroke();
   }else if(m==="smile"){
     c.beginPath(); c.moveTo(-2,20); c.quadraticCurveTo(7,29,16,20); c.stroke();
   }else if(m==="open"){
