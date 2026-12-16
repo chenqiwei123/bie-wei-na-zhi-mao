@@ -1191,7 +1191,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.6.3","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.6.4","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -1236,13 +1236,38 @@ var RIG = (function () {
 
   /* ---------- 基础 ---------- */
 
+  /* 造图片对象：小游戏三端各自只认自己的工厂，而且版本之间差得离谱——
+     微信小游戏是 wx.createImage()，屏幕画布不一定有 createImage；
+     抖音是 tt.createImage()，支付宝是 my.createImage()；
+     网页端才有全局 Image。
+     之前只试 canvas.createImage → Image，小游戏里两个都没有，直接返回 null，
+     于是猫和鱼永远走矢量兜底，看起来像"老版本"。这里按能力探一遍。 */
+  function newImage() {
+    var api = (typeof HOST !== "undefined" && HOST && HOST.api) || null;
+    var tries = [
+      function () { return api && api.createImage ? api.createImage() : null; },
+      function () { return (typeof wx !== "undefined" && wx && wx.createImage) ? wx.createImage() : null; },
+      function () { return (typeof tt !== "undefined" && tt && tt.createImage) ? tt.createImage() : null; },
+      function () { return (typeof my !== "undefined" && my && my.createImage) ? my.createImage() : null; },
+      function () { return (cv && cv.createImage) ? cv.createImage() : null; },
+      function () { return (typeof GameGlobal !== "undefined" && GameGlobal && GameGlobal.Image) ? new GameGlobal.Image() : null; },
+      function () { return (typeof Image !== "undefined") ? new Image() : null; }
+    ];
+    for (var i = 0; i < tries.length; i++) {
+      var im = null;
+      try { im = tries[i](); } catch (e) { im = null; }
+      if (im) return im;
+    }
+    return null;
+  }
+
   function mkImg(id, src) {
-    var im = null;
-    try {
-      if (cv && cv.createImage) im = cv.createImage();
-      else if (typeof Image !== "undefined") im = new Image();
-    } catch (e) {}
+    var im = newImage();
     if (!im) return null;
+    /* 先登记再设 src：有些宿主的 onload 是同步触发的，如果此时 chars[id].img
+       还是 null，onload 里回查就绪状态会再建一张图，形成递归建图 */
+    var c0 = chars[id];
+    if (c0) c0.img = im;
     im.onload = function () {
       /* 尺寸自检：图集尺寸与清单不符时一律当失败，回落矢量绘制，
          宁可画一只矢量鱼，也不能出现"只有环没有鱼"的空画面 */
@@ -1252,7 +1277,8 @@ var RIG = (function () {
         im.err = true;
         return;
       }
-      im.ok = true; R.ok = R.ready("cat") || R.ready("fish");
+      im.ok = true;
+      R.ok = true;
     };
     im.onerror = function () { im.err = true; };
     try { im.src = src; } catch (e) {}
@@ -1291,7 +1317,15 @@ var RIG = (function () {
 
   R.ready = function (id) {
     var c = chars[id];
-    return !!(c && c.img && c.img.ok);
+    if (!c) return false;
+    if (c.img && c.img.ok) return true;
+    /* 自愈：首次 prepare 时宿主可能还没就绪，或图集被判尺寸不符；
+       允许重建一次，避免永久卡在矢量兜底 */
+    if (!c.img || (c.img.err && !c.img.retried)) {
+      if (c.img) c.img.retried = true;
+      mkImg(id, c.src);
+    }
+    return !!(c.img && c.img.ok);
   };
 
   R.frame = function (id, key) {
@@ -1352,7 +1386,9 @@ var RIG = (function () {
   R.cat = function (S) {
     R.prepare();
     var c0 = chars.cat;
-    if (!c0 || !c0.img || !c0.img.ok) return false;
+    if (!c0) return false;
+    if (!c0.img || !c0.img.ok) R.ready("cat");
+    if (!c0.img || !c0.img.ok) return false;
 
     var cfg = c0.cfg, t = Game.t || 0;
     var pose = catPose();
@@ -1406,7 +1442,9 @@ var RIG = (function () {
   R.food = function (x, y, type, r, rot, opt) {
     R.prepare();
     var c0 = chars.fish;
-    if (!c0 || !c0.img || !c0.img.ok) return false;
+    if (!c0) return false;
+    if (!c0.img || !c0.img.ok) R.ready("fish");
+    if (!c0.img || !c0.img.ok) return false;
     var sp = (opt && opt.sp) ? Math.min(3, opt.sp | 0) : 0;
     var fr = R.frame("fish", "fish" + sp);
     if (!fr) return false;
