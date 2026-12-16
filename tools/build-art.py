@@ -207,6 +207,9 @@ fish_frames, fish_meta = build("fish", FISH_FRAMES, RAW_FISH, FISH_H, outline=Tr
 
 manifest = {
     "version": 2,
+    # 图集版本戳：build.mjs 打包时替换成真实版本号，网页端据此给 png 加 ?v=，
+    # 避免「新 game.js + 浏览器缓存里的旧图集」导致帧坐标落到空白区、角色消失
+    "assetVer": "__BUILD_VER__",
     "characters": {
         "cat": {"atlas": cat_meta["image"], "size": cat_meta["size"],
                 "cols": 18, "unit": round(203 / 300, 4)},

@@ -198,6 +198,26 @@ try{
   }
 })();
 </script>
+<script>/* 鱼状态叠字：?dbg=fish */
+(function(){ if(new URLSearchParams(location.search).get("dbg")!=="fish") return;
+  var d=document.createElement("div");
+  d.style.cssText="position:fixed;left:0;top:0;z-index:99;background:#000;color:#0f0;font:10px/1.35 monospace;padding:4px;white-space:pre";
+  document.body.appendChild(d);
+  setInterval(function(){
+    try{
+      var out="W="+W+" H="+H+" cs="+(+L.cs).toFixed(2)+" waterY="+Math.round(L.waterY)+"\n";
+      for(var i=0;i<Game.fish.length;i++){
+        var f=Game.fish[i];
+        var fr=(window.RIG&&RIG.frame)?RIG.frame("fish","fish"+(f.sp||0)):null;
+        out+="#"+i+" "+f.state+" sp="+f.sp+" x="+Math.round(f.x)+" y="+Math.round(f.y)+
+          " r="+(+f.r).toFixed(1)+" rot="+(+f.rot).toFixed(2)+" dir="+f.dir+
+          " fr="+(fr?fr.w+"x"+fr.h+"@"+fr.x+","+fr.y:"NONE")+"\n";
+      }
+      d.textContent=out;
+    }catch(e){ d.textContent="ERR "+e.message; }
+  },150);
+})();
+</script>
 <script>/* headless 下 RAF 可能不跑：强制重绘，保证截到图 */ [1200,2200,3200,4200].forEach(function(ms){ setTimeout(function(){ try{ var w=+(new URLSearchParams(location.search).get("warm")||0); for(var i=0;i<w;i++){ if(typeof update==="function") update(0.05); } if(typeof render==="function") render(0.016); }catch(e){} }, ms); }); window.__forceDraw=1;</script>
 </body>
 </html>

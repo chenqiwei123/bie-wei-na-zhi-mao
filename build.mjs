@@ -21,7 +21,7 @@ if (vIdx >= 0 && args[vIdx + 1]) {
 const onlyIdx = args.indexOf("--only");
 const only = onlyIdx >= 0 ? args[onlyIdx + 1] : null;
 
-const core = readFileSync(join(ROOT, "src", "game.js"), "utf8");
+const core = readFileSync(join(ROOT, "src", "game.js"), "utf8").replace(/__BUILD_VER__/g, cfg.version);
 const audioDir = join(ROOT, "src", "audio");
 const audioFiles = existsSync(audioDir) ? readdirSync(audioDir).filter((f) => f.endsWith(".mp3")) : [];
 

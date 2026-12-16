@@ -25,16 +25,40 @@ var RIG = (function () {
   var chars = {};
   var base = (typeof ART_BASE === "string") ? ART_BASE : "art/";
 
+  /* 图集版本戳：网页端图集走 Service Worker / 浏览器缓存，而 game.js 是网络优先，
+     一旦"新代码 + 旧图集"，帧坐标就会落在旧图的空白区 → 角色整只消失。
+     所以网页端给图集地址加 ?v=<构建版本>，让图集与代码永远同版本。 */
+  var assetVer = "";
+  try {
+    assetVer = (typeof ART_DATA !== "undefined" && ART_DATA && ART_DATA.assetVer) || "";
+    if (!assetVer || assetVer.indexOf("__") === 0) assetVer = "";
+  } catch (e) { assetVer = ""; }
+  var httpPage = false;
+  try { httpPage = (typeof location !== "undefined") && /^https?:$/.test(location.protocol); } catch (e) {}
+  function atlasUrl(name) {
+    return base + name + (httpPage && assetVer ? ("?v=" + assetVer) : "");
+  }
+
   /* ---------- 基础 ---------- */
 
-  function mkImg(src) {
+  function mkImg(id, src) {
     var im = null;
     try {
       if (cv && cv.createImage) im = cv.createImage();
       else if (typeof Image !== "undefined") im = new Image();
     } catch (e) {}
     if (!im) return null;
-    im.onload = function () { im.ok = true; R.ok = R.ready("cat") || R.ready("fish"); };
+    im.onload = function () {
+      /* 尺寸自检：图集尺寸与清单不符时一律当失败，回落矢量绘制，
+         宁可画一只矢量鱼，也不能出现"只有环没有鱼"的空画面 */
+      var meta = ART_DATA && ART_DATA.characters && ART_DATA.characters[id];
+      if (meta && meta.size && im.naturalWidth && im.naturalHeight &&
+          (im.naturalWidth !== meta.size[0] || im.naturalHeight !== meta.size[1])) {
+        im.err = true;
+        return;
+      }
+      im.ok = true; R.ok = R.ready("cat") || R.ready("fish");
+    };
     im.onerror = function () { im.err = true; };
     try { im.src = src; } catch (e) {}
     return im;
@@ -55,7 +79,7 @@ var RIG = (function () {
       },
       frames: (ART_DATA.frames && ART_DATA.frames[id]) || {},
       img: null,
-      src: base + meta.atlas
+      src: atlasUrl(meta.atlas)
     };
     return true;
   };
@@ -64,7 +88,9 @@ var RIG = (function () {
     if (R.inited) return;
     R.inited = true;
     for (var id in chars) {
-      if (chars.hasOwnProperty(id)) chars[id].img = mkImg(chars[id].src);
+      if (chars.hasOwnProperty(id)) {
+        chars[id].img = mkImg(id, chars[id].src);
+      }
     }
   };
 

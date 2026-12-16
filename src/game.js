@@ -1175,7 +1175,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"__BUILD_VER__","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -1204,16 +1204,40 @@ var RIG = (function () {
   var chars = {};
   var base = (typeof ART_BASE === "string") ? ART_BASE : "art/";
 
+  /* 图集版本戳：网页端图集走 Service Worker / 浏览器缓存，而 game.js 是网络优先，
+     一旦"新代码 + 旧图集"，帧坐标就会落在旧图的空白区 → 角色整只消失。
+     所以网页端给图集地址加 ?v=<构建版本>，让图集与代码永远同版本。 */
+  var assetVer = "";
+  try {
+    assetVer = (typeof ART_DATA !== "undefined" && ART_DATA && ART_DATA.assetVer) || "";
+    if (!assetVer || assetVer.indexOf("__") === 0) assetVer = "";
+  } catch (e) { assetVer = ""; }
+  var httpPage = false;
+  try { httpPage = (typeof location !== "undefined") && /^https?:$/.test(location.protocol); } catch (e) {}
+  function atlasUrl(name) {
+    return base + name + (httpPage && assetVer ? ("?v=" + assetVer) : "");
+  }
+
   /* ---------- 基础 ---------- */
 
-  function mkImg(src) {
+  function mkImg(id, src) {
     var im = null;
     try {
       if (cv && cv.createImage) im = cv.createImage();
       else if (typeof Image !== "undefined") im = new Image();
     } catch (e) {}
     if (!im) return null;
-    im.onload = function () { im.ok = true; R.ok = R.ready("cat") || R.ready("fish"); };
+    im.onload = function () {
+      /* 尺寸自检：图集尺寸与清单不符时一律当失败，回落矢量绘制，
+         宁可画一只矢量鱼，也不能出现"只有环没有鱼"的空画面 */
+      var meta = ART_DATA && ART_DATA.characters && ART_DATA.characters[id];
+      if (meta && meta.size && im.naturalWidth && im.naturalHeight &&
+          (im.naturalWidth !== meta.size[0] || im.naturalHeight !== meta.size[1])) {
+        im.err = true;
+        return;
+      }
+      im.ok = true; R.ok = R.ready("cat") || R.ready("fish");
+    };
     im.onerror = function () { im.err = true; };
     try { im.src = src; } catch (e) {}
     return im;
@@ -1234,7 +1258,7 @@ var RIG = (function () {
       },
       frames: (ART_DATA.frames && ART_DATA.frames[id]) || {},
       img: null,
-      src: base + meta.atlas
+      src: atlasUrl(meta.atlas)
     };
     return true;
   };
@@ -1243,7 +1267,9 @@ var RIG = (function () {
     if (R.inited) return;
     R.inited = true;
     for (var id in chars) {
-      if (chars.hasOwnProperty(id)) chars[id].img = mkImg(chars[id].src);
+      if (chars.hasOwnProperty(id)) {
+        chars[id].img = mkImg(id, chars[id].src);
+      }
     }
   };
 
