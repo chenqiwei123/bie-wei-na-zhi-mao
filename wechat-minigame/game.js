@@ -705,6 +705,62 @@ function drawPond(dt){
   ctx.fillStyle=gd; ctx.fillRect(0,pb-40*cs,W,40*cs);
   ctx.restore();
 
+  /* 河底礁石：几块沉在水里的石头，底边压在沙上，顶面受光 */
+  ctx.save();
+  const rockList=[[.10,.86,46,1.00],[.74,.90,58,1.08],[.36,.70,30,.72],[.90,.58,26,.62],[.19,.52,22,.55]];
+  for(let i=0;i<rockList.length;i++){
+    const rk=rockList[i];
+    const RX=W*rk[0], RY=lerp(wy+52*cs,pb-2*cs,rk[1]), RR=rk[2]*cs*rk[3];
+    ctx.save(); ctx.globalAlpha=.26; ctx.fillStyle="#06282C";
+    ellipse(ctx,RX+2*cs,RY+RR*.40,RR*1.04,RR*.32); ctx.fill(); ctx.restore();
+    const g1=ctx.createLinearGradient(0,RY-RR*.9,0,RY+RR*.5);
+    g1.addColorStop(0,"#82907F"); g1.addColorStop(.45,"#65756B"); g1.addColorStop(1,"#3E4E4B");
+    ctx.fillStyle=g1;
+    ctx.beginPath();
+    ctx.moveTo(RX-RR,RY+RR*.32);
+    ctx.quadraticCurveTo(RX-RR*1.04,RY-RR*.56,RX-RR*.40,RY-RR*.86);
+    ctx.quadraticCurveTo(RX+RR*.10,RY-RR*1.02,RX+RR*.56,RY-RR*.72);
+    ctx.quadraticCurveTo(RX+RR*1.04,RY-RR*.34,RX+RR,RY+RR*.32);
+    ctx.closePath(); ctx.fill();
+    ctx.save(); ctx.globalAlpha=.26; ctx.fillStyle="#CFD9C8";
+    ellipse(ctx,RX-RR*.18,RY-RR*.62,RR*.60,RR*.20); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.globalAlpha=.30; ctx.fillStyle="#4C7A48";
+    ellipse(ctx,RX+RR*.28,RY-RR*.16,RR*.40,RR*.15); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+
+  /* 水草：成丛的叶状草，根部深、梢头浅，随水缓慢摆 */
+  ctx.save();
+  const weed=[[.05,1.0],[.18,.72],[.32,1.0],[.45,.60],[.58,.90],[.70,.68],[.85,1.0],[.95,.76]];
+  for(let i=0;i<weed.length;i++){
+    const bx=W*weed[i][0], hh=104*cs*weed[i][1], ph=Game.t*.85+i*1.7;
+    /* 根部一团暗影，草才像"长"在沙里 */
+    ctx.globalAlpha=.20; ctx.fillStyle="#0E3833";
+    ellipse(ctx,bx,pb-1*cs,18*cs*weed[i][1],4.6*cs); ctx.fill();
+    for(let b=0;b<5;b++){
+      const q=b/4, ox=(q-.5)*26*cs;
+      const bh=hh*(.46+.54*Math.abs(Math.sin(b*1.7+i*1.1)));
+      const sway=Math.sin(ph+b*.55)*10*cs;
+      const w0=(3.6-1.8*q)*cs;                 /* 根粗梢细 */
+      const cx=bx+ox+sway*.55, ty=pb-bh;
+      ctx.globalAlpha=.62-.30*q;
+      ctx.fillStyle=(b%2)?"#3E8156":"#2A6A47";
+      ctx.beginPath();
+      ctx.moveTo(bx+ox-w0,pb+2*cs);
+      ctx.quadraticCurveTo(cx-w0*.45,pb-bh*.55,bx+ox+sway,ty);
+      ctx.quadraticCurveTo(cx+w0*.45,pb-bh*.55,bx+ox+w0,pb+2*cs);
+      ctx.closePath(); ctx.fill();
+      /* 受光的一条细边 */
+      ctx.globalAlpha=.20;
+      ctx.strokeStyle="#86C793"; ctx.lineWidth=1.1*cs;
+      ctx.beginPath();
+      ctx.moveTo(bx+ox-w0*.35,pb-bh*.10);
+      ctx.quadraticCurveTo(cx-w0*.30,pb-bh*.60,bx+ox+sway*.98,ty+2*cs);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
   /* 水面亮带 */
   const sg=ctx.createLinearGradient(0,wy-5*cs,0,wy+22*cs);
   sg.addColorStop(0,"rgba(222,248,241,.60)");
@@ -914,7 +970,7 @@ function drawBasket(){
   for(let i=0;i<n;i++){
     const col=(i%4)-1.5, row=Math.floor(i/4);
     const bx=x+col*w*.20, by=y-h*.30-row*h*.14;
-    drawFood(bx,by,save.foodSkin,w*.085,-.35+col*.1,{});
+    drawFood(bx,by,save.foodSkin,w*.085,-.35+col*.1,{sp:(Game.caughtSp&&Game.caughtSp[i])||0});
   }
   /* 计数 */
   ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -1119,7 +1175,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":6,"y":6,"w":337,"h":337,"gy":259},"land":{"x":349,"y":6,"w":337,"h":337,"gy":241},"cheer":{"x":6,"y":349,"w":337,"h":337,"gy":296},"idle":{"x":349,"y":349,"w":299,"h":300,"gy":254},"runB":{"x":654,"y":349,"w":254,"h":219,"gy":191},"runA":{"x":6,"y":692,"w":258,"h":209,"gy":188},"leap":{"x":270,"y":692,"w":282,"h":203,"gy":176},"crouch":{"x":558,"y":692,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":6,"y":6,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -1303,7 +1359,8 @@ var RIG = (function () {
     R.prepare();
     var c0 = chars.fish;
     if (!c0 || !c0.img || !c0.img.ok) return false;
-    var fr = R.frame("fish", "fish0");
+    var sp = (opt && opt.sp) ? Math.min(3, opt.sp | 0) : 0;
+    var fr = R.frame("fish", "fish" + sp);
     if (!fr) return false;
 
     var k = (r * 3.05) / fr.w, w = fr.w * k, h = fr.h * k;
@@ -1967,7 +2024,7 @@ function drawJumpFish(f){
   ctx.rotate(f.rot);
   if(tug) ctx.scale((f.dir||1)*1.34,.94);
   else ctx.scale(f.dir||1,1);
-  drawFood(0,0,save.foodSkin,f.r,0,{});
+  drawFood(0,0,save.foodSkin,f.r,0,{sp:f.sp});
   ctx.restore();
 
   if(tug){
@@ -2008,7 +2065,7 @@ function drawFishAll(){
       ctx.globalAlpha=.52;
       ctx.translate(f.x,f.y+Math.sin(Game.t*1.9+f.seed)*2*cs);
       ctx.rotate(f.rot*.5); ctx.scale(f.dir||1,1);
-      drawFood(0,0,save.foodSkin,f.r*.90,0,{});
+      drawFood(0,0,save.foodSkin,f.r*.90,0,{sp:f.sp});
       ctx.restore();
       if(f.scared>0){
         ctx.save(); ctx.globalAlpha=Math.min(1,f.scared);
@@ -2037,7 +2094,7 @@ function drawFishAll(){
       ctx.restore();
       ctx.save();
       ctx.translate(x,y); ctx.rotate(k*f.spin); ctx.scale(1-k*.25,1-k*.25);
-      drawFood(0,0,save.foodSkin,f.r,0,{});
+      drawFood(0,0,save.foodSkin,f.r,0,{sp:f.sp});
       ctx.restore();
       continue;
     }
@@ -2048,7 +2105,7 @@ function drawFishAll(){
       ctx.save();
       ctx.globalAlpha=1-k*.5;
       ctx.translate(x,y); ctx.rotate(f.from.x<f.to.x?-.5:.5);
-      drawFood(0,0,save.foodSkin,f.r,0,{});
+      drawFood(0,0,save.foodSkin,f.r,0,{sp:f.sp});
       ctx.restore();
       continue;
     }
@@ -2070,33 +2127,9 @@ function drawShadowPaw(x,y,ang,s,alpha){
 }
 
 function drawShadowLayer(){
-  const cs=L.cs, sh=SH();
-  for(const f of Game.fish){
-    if(f.state!=="jump"&&f.state!=="tug") continue;
-    if(!f.locked||f.pawT<=0||f.feint) continue;
-    const span=Math.max(.08,f.pawT-f.riseT);
-    const prog=clamp((f.jt-f.riseT)/span,0,1);
-    const p=f.state==="tug"?1:prog;
-    const tx=lerp(sh.x,f.x,p*.94), ty=lerp(sh.y,f.y,p*.94);
-    const ang=Math.atan2(f.y-sh.y,f.x-sh.x);
-    /* 虚线连线 */
-    ctx.save();
-    ctx.setLineDash([9,7]); ctx.lineDashOffset=-(Game.t*46)%16;
-    ctx.strokeStyle="rgba(226,84,63,"+(.22+.42*p).toFixed(2)+")";
-    ctx.lineWidth=2.2; ctx.lineCap="round";
-    ctx.beginPath(); ctx.moveTo(sh.x,sh.y); ctx.lineTo(f.x,f.y); ctx.stroke();
-    ctx.restore();
-    /* 爪影 */
-    drawShadowPaw(tx,ty,ang,clamp(cs*(1.15+p*.6),1,1.8),.40+.34*p);
-    /* 临界：红圈提示 */
-    if(f.state==="tug"||((f.pawT-f.jt)<=.15&&(f.airT-f.jt)>(f.pawT-f.jt))){
-      ctx.save();
-      ctx.globalAlpha=.45+.45*Math.sin(Game.t*22);
-      ctx.strokeStyle=P.red; ctx.lineWidth=3;
-      ctx.beginPath(); ctx.arc(tx,ty,15*cs,0,TAU); ctx.stroke();
-      ctx.restore();
-    }
-  }
+  /* 已经改成"猫真的跑过去扑"，这一层预测线/爪影/红圈全部取消。
+     保留空函数只是为了让调用点不用改，视觉上不再有任何辅助线。 */
+  return;
 }
 
 function drawPawTip(x,y,ang){
@@ -2296,17 +2329,47 @@ const LEVEL_META=[
 function chapterOf(lv){ return CHAPTERS[clamp(Math.floor((lv-1)/3),0,CHAPTERS.length-1)]; }
 function levelMeta(lv){ return LEVEL_META[clamp(lv-1,0,LEVEL_META.length-1)]; }
 
+/* 鱼种：0 蓝鳞(常见) 1 青鳞 2 粉鳞 3 金鳞(稀有)
+   band = 在"水面→塘底"之间的深度区间，鱼群自然分层，不是一锅粥 */
+const FISH_SP=[
+  {w:44, rk:1.00, vk:1.00, band:[.55,.95], bone:0},
+  {w:28, rk:0.94, vk:1.12, band:[.38,.72], bone:0},
+  {w:20, rk:1.06, vk:0.90, band:[.26,.58], bone:0},
+  {w:8,  rk:0.86, vk:1.26, band:[.20,.42], bone:1}
+];
+function pickSp(){
+  let sum=0; for(const q of FISH_SP) sum+=q.w;
+  let v=Math.random()*sum;
+  for(let i=0;i<FISH_SP.length;i++){ v-=FISH_SP[i].w; if(v<=0) return i; }
+  return 0;
+}
+
 function newFish(){
   const b=pondBounds();
-  return {
+  const sp=pickSp(), S2=FISH_SP[sp];
+  const f={
+    sp:sp, band:S2.band,
     x:rand(b.l,b.r), y:rand(b.t,b.b),
-    vx:(chance(.5)?1:-1)*rand(36,78), vy:rand(-12,12),
-    r:L.foodR*rand(.86,1.12), rot:0, dir:1, seed:rand(0,9),
+    vx:(chance(.5)?1:-1)*rand(36,78)*S2.vk, vy:rand(-12,12),
+    r:L.foodR*rand(.86,1.12)*S2.rk, rot:0, dir:1, seed:rand(0,9),
     state:"swim", jt:0, airT:0, riseT:0, pawT:0, locked:false, feint:false,
     splashed:false, scared:0, fakeT:0, pendingJump:0,
     x0:0, y0:0, dx:0, lane:null,
     flyT:0, flyDur:.5, from:null, to:null, spin:0, gold:false
   };
+  /* 落点避开同伴：两条鱼叠在一起看着就像"画面糊成一团" */
+  const sp0=Game.fish||[];
+  for(let t=0;t<16;t++){
+    const x=rand(b.l,b.r), y=lerp(b.t,b.b,rand(S2.band[0],S2.band[1]));
+    let ok=true;
+    for(let i=0;i<sp0.length;i++){
+      const o=sp0[i]; if(!o) continue;
+      if(Math.hypot(o.x-x,(o.y-y)*1.7)<(o.r+f.r)*1.30){ ok=false; break; }
+    }
+    f.x=x; f.y=y;
+    if(ok) break;
+  }
+  return f;
 }
 
 function updateSwim(f,d){
@@ -2319,6 +2382,12 @@ function updateSwim(f,d){
   if(f.x>b.r){f.x=b.r;f.vx=-Math.abs(f.vx);}
   if(f.y<b.t){f.y=b.t;f.vy=Math.abs(f.vy);}
   if(f.y>b.b){f.y=b.b;f.vy=-Math.abs(f.vy);}
+  /* 各鱼种待在自己的水层，不会全挤到一条线上 */
+  if(f.band){
+    const yl=lerp(b.t,b.b,f.band[0]), yh=lerp(b.t,b.b,f.band[1]);
+    if(f.y<yl){f.y=yl;f.vy=Math.abs(f.vy);}
+    else if(f.y>yh){f.y=yh;f.vy=-Math.abs(f.vy);}
+  }
   f.dir=f.vx>0?-1:1;
   f.rot=Math.sin(Game.t*2.2+f.seed)*.10;
 }
@@ -2484,6 +2553,7 @@ function pounceHit(P){
   }
   spawnSpark(fx,fy,P.crit?18:9,P.crit?P.red:P.gold);
   if(P.crit){ floatText(fx,fy-26*cs,"挣脱！+2","#E2543F",23); Sfx.tugWin(); }
+  else if(f&&f.sp===3){ floatText(fx,fy-22*cs,"金鳞 +2","#C8892A",22); Sfx.pop(); Sfx.combo(Game.combo); }
   else { floatText(fx,fy-22*cs,"+1","#241C18",22); Sfx.pop(); Sfx.combo(Game.combo); }
   Native.tap(P.crit?"heavy":"medium");
   Game.shake=Math.min(Game.shake+.18,.75);
@@ -2603,7 +2673,11 @@ function catchFish(f,crit){
   Game.caught++; Game.combo+=crit?2:1;
   if(crit) Game.crit++;
   Game.maxCombo=Math.max(Game.maxCombo,Game.combo);
-  Game.comboPop=0; save.bones+=crit?2:1; save.totalHits=(save.totalHits||0)+1;
+  Game.comboPop=0;
+  const rare=(f.sp===3)?FISH_SP[3].bone:0;
+  save.bones+=crit?2:1; save.bones+=rare;
+  (Game.caughtSp=Game.caughtSp||[]).push(f.sp||0);
+  save.totalHits=(save.totalHits||0)+1;
   save.catches=(save.catches||0)+1;
   if(Game.combo>(save.bestCombo||0)) save.bestCombo=Game.combo;
   Game.shake=Math.min(Game.shake+(crit?.55:.10),.7);
@@ -2711,7 +2785,7 @@ function startLevel(lv){
   const c=levelCfg(lv);
   Game.level=lv; Object.assign(Game,c);
   Game.tLeft=c.time; Game.total=c.time; Game.timeFlash=0;
-  Game.caught=0; Game.catBones=0; Game.combo=0; Game.maxCombo=0; Game.crit=0;
+  Game.caught=0; Game.caughtSp=[]; Game.catBones=0; Game.combo=0; Game.maxCombo=0; Game.crit=0;
   Game.fish=[]; for(let i=0;i<c.fishN;i++) Game.fish.push(newFish());
   Game.tug=null; Game.jumpTimer=.85; Game.overDelay=0;
   Game.adUsed=false; Game.mercy=false; Game.heartT=1;

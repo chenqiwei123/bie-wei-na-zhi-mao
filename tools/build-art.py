@@ -10,7 +10,9 @@
   3) 鱼额外烘一层深色描边环带，深青色水里才立得住；
   4) 帧表内联成 JS（小游戏读不了本地 json）。
 """
+import colorsys
 import json
+import math
 import os
 from collections import deque
 
@@ -23,7 +25,10 @@ RAW_FISH = os.path.join(ART, "raw")
 
 CAT_FRAMES = ["idle", "crouch", "leap", "reach", "land", "cheer", "runA", "runB"]
 CAT_FLIP = {"crouch"}          # 原画朝左的帧，入图集前镜像成朝右
-FISH_FRAMES = ["fish0"]
+FISH_FRAMES = ["fish0", "fish1", "fish2", "fish3"]   # 0 蓝鳞 1 青鳞 2 粉鳞 3 金鳞
+# 各鱼种的目标色相（0-1），从 base 的平均色相旋转过去
+FISH_HUE = {1: 0.44, 2: 0.90, 3: 0.09}
+FISH_TONE = {1: (1.02, 0.98), 2: (1.05, 1.04), 3: (1.10, 1.06)}  # (饱和度, 明度)
 CAT_H = 300          # 猫：idle 帧在图集里的像素高（约 2x 屏幕显示尺寸）
 FISH_H = 96
 
@@ -68,6 +73,52 @@ def load(rawdir, name):
     return im.crop(bb)
 
 
+def mean_hue(im):
+    """取饱和像素的圆周平均色相，用来决定往哪个方向换色。"""
+    hsv = im.convert("RGB").convert("HSV")
+    h, s, v = hsv.split()
+    hp, sp = h.load(), s.load()
+    sx = sy = 0.0
+    n = 0
+    for y in range(0, im.height, 2):
+        for x in range(0, im.width, 2):
+            if sp[x, y] > 60:
+                a = hp[x, y] / 255.0 * 2 * math.pi
+                sx += math.cos(a); sy += math.sin(a); n += 1
+    if not n:
+        return 0.55
+    return (math.atan2(sy, sx) / (2 * math.pi)) % 1.0
+
+
+def recolor(im, target_hue, ds=1.0, dv=1.0, keep=0.11):
+    """换鳞色但保住五官：只有身体主色相附近的像素才转色相，
+    腮红、嘴、鳍尖这些偏色区域按色相距离加权保留原色。
+    """
+    base = mean_hue(im)
+    dh = (target_hue - base) % 1.0
+    hsv = im.convert("RGB").convert("HSV")
+    hp, sp, vp = hsv.split()
+    h, s, v = hp.load(), sp.load(), vp.load()
+    out = im.convert("RGB").copy()
+    op = out.load()
+    w, hh = im.size
+    for y in range(hh):
+        for x in range(w):
+            hi = h[x, y] / 255.0
+            d = abs(((hi - base + 0.5) % 1.0) - 0.5)      # 色相圆周距离
+            wt = 1.0 if d <= keep else max(0.0, 1.0 - (d - keep) / keep)
+            if wt <= 0.01:
+                continue
+            nh = (hi + dh * wt) % 1.0
+            ns = min(1.0, s[x, y] / 255.0 * (1 + (ds - 1) * wt))
+            nv = min(1.0, v[x, y] / 255.0 * (1 + (dv - 1) * wt))
+            rr, gg, bb = colorsys.hsv_to_rgb(nh, ns, nv)
+            op[x, y] = (int(rr * 255), int(gg * 255), int(bb * 255))
+    out = out.convert("RGBA")
+    out.putalpha(im.split()[3])
+    return out
+
+
 def bake_outline(im, color=(12, 44, 58), width=9, strength=0.85):
     """膨胀 alpha 取环带，烘成深色描边"""
     a = im.split()[3]
@@ -94,7 +145,7 @@ def ground_line(im):
     return bottoms[min(len(bottoms) - 1, int(len(bottoms) * 0.6))]
 
 
-def pack(frames, width=1024, pad=6):
+def pack(frames, width=1024, pad=8):
     frames = sorted(frames, key=lambda f: -f["im"].height)
     x = y = pad
     rowh = 0
@@ -116,8 +167,9 @@ def pack(frames, width=1024, pad=6):
     return atlas, placed
 
 
-def build(name, names, rawdir, target_h, outline=False, flip=None):
-    ims = {n: load(rawdir, n) for n in names}
+def build(name, names, rawdir, target_h, outline=False, flip=None, ims=None):
+    if ims is None:
+        ims = {n: load(rawdir, n) for n in names}
     flip = flip or set()
     for n in flip:
         if n in ims:
@@ -146,7 +198,12 @@ def build(name, names, rawdir, target_h, outline=False, flip=None):
 
 
 cat_frames, cat_meta = build("cat", CAT_FRAMES, RAW_CAT, CAT_H, flip=CAT_FLIP)
-fish_frames, fish_meta = build("fish", FISH_FRAMES, RAW_FISH, FISH_H, outline=True)
+fish_base = load(RAW_FISH, "fish0")
+fish_ims = {"fish0": fish_base}
+for _i, _hue in FISH_HUE.items():
+    _ds, _dv = FISH_TONE[_i]
+    fish_ims["fish%d" % _i] = recolor(fish_base, _hue, _ds, _dv)
+fish_frames, fish_meta = build("fish", FISH_FRAMES, RAW_FISH, FISH_H, outline=True, ims=fish_ims)
 
 manifest = {
     "version": 2,

@@ -180,7 +180,8 @@ var RIG = (function () {
     R.prepare();
     var c0 = chars.fish;
     if (!c0 || !c0.img || !c0.img.ok) return false;
-    var fr = R.frame("fish", "fish0");
+    var sp = (opt && opt.sp) ? Math.min(3, opt.sp | 0) : 0;
+    var fr = R.frame("fish", "fish" + sp);
     if (!fr) return false;
 
     var k = (r * 3.05) / fr.w, w = fr.w * k, h = fr.h * k;
