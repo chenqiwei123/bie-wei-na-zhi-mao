@@ -68,6 +68,7 @@ try{
 })();
 </script>
 
+<script>window.ART_BASE="../portal/art/";</script>
 <script src="../portal/game.js"></script>
 
 <script>
@@ -79,9 +80,6 @@ try{
   var freeze = +(q.get("freeze") || 0); // 冻结时间（相对进关）
   setTimeout(function(){
     try{
-      var cskin = q.get("cat"), fskin = q.get("fish");
-      if (cskin) { save.catSkin = cskin; if (save.owned && save.owned.cat.indexOf(cskin) < 0) save.owned.cat.push(cskin); }
-      if (fskin) { save.foodSkin = fskin; if (save.owned && save.owned.fish.indexOf(fskin) < 0) save.owned.fish.push(fskin); }
       startLevel(lv);
       if (lv <= 2) Game.hintT = 0;
       var tl = +(q.get("tleft") || 0);
@@ -108,6 +106,38 @@ try{
         if (f2){ f2.x = W * 0.78; f2.y = L.waterY + 40; startJump(f2); f2.jt = f2.airT * 0.20; f2.splashed = true; f2.locked = false; f2.feint = false; }
         catTake(f1);
         setTimeout(function(){ Game.timeScale = 0; }, 170);
+      } else if (pose === "pounce"){
+        /* 猫冲过去抓鱼：触发一次正常捕获，再手动推进 pt 秒后冻帧 */
+        Game.toastT = 0; Game.introT = 0;
+        var fp = Game.fish[0];
+        fp.x = W * (+(q.get("fx") || 0.62));
+        fp.y = L.waterY - (+(q.get("fy") || 0.06)) * H;
+        startJump(fp); fp.jt = fp.airT * 0.40; fp.splashed = true; fp.locked = false; fp.feint = false;
+        catchFish(fp, q.get("crit") === "1");
+        var pt = +(q.get("pt") || 0.3);
+        var nStep = Math.round(pt / 0.02);
+        /* 走整帧模拟（update 会同时推进扑鱼、鱼的飞行、粒子），
+           只推进 updatePounce 的话鱼会卡在悬停位置，截出来是假的 */
+        for (var si = 0; si < nStep; si++) { update(0.02); }
+        /* 冻帧：直接掐掉 update，避免暂停面板弹出来挡画面 */
+        try { window.update = function () {}; } catch (e) {}
+        Game.timeScale = 0;
+        try {
+          document.title = "DBG pt=" + pt + " waterY=" + Math.round(L.waterY) + " H=" + H +
+            " fish=" + Game.fish.map(function (z) {
+              return z.state + ":" + Math.round(z.x) + "," + Math.round(z.y) +
+                " from=" + (z.from ? Math.round(z.from.x) + "," + Math.round(z.from.y) : "-") +
+                " to=" + (z.to ? Math.round(z.to.x) + "," + Math.round(z.to.y) : "-") +
+                " flyT=" + (+z.flyT).toFixed(2) + " hold=" + (+z.hold || 0).toFixed(2);
+            }).join(" | ") +
+            " || P=" + (Game.pounce ? (Math.round(Game.pounce.x) + "," + Math.round(Game.pounce.y) + " " + Game.pounce.pose) : "null");
+        } catch (e) { document.title = "DBGERR " + e.message; }
+        if (q.get("dbg")) {
+          var dv = document.createElement("div");
+          dv.style.cssText = "position:fixed;left:0;top:0;z-index:99;background:#000;color:#0f0;font:9px/1.35 monospace;padding:4px;max-width:100%;white-space:pre-wrap";
+          dv.textContent = document.title;
+          document.body.appendChild(dv);
+        }
       } else if (pose === "clear"){
         Game.toastT = 0;
         Game.caught = Game.target; Game.catBones = 0; Game.crit = 2; Game.maxCombo = 5;
@@ -168,6 +198,7 @@ try{
   }
 })();
 </script>
+<script>/* headless 下 RAF 可能不跑：强制重绘，保证截到图 */ [1200,2200,3200,4200].forEach(function(ms){ setTimeout(function(){ try{ var w=+(new URLSearchParams(location.search).get("warm")||0); for(var i=0;i<w;i++){ if(typeof update==="function") update(0.05); } if(typeof render==="function") render(0.016); }catch(e){} }, ms); }); window.__forceDraw=1;</script>
 </body>
 </html>
 

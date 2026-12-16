@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>mesh debug</title>
+<style>body{margin:0;background:#F7EBD6}canvas{display:block}</style></head>
+<body>
+<canvas id="cv" width="760" height="760"></canvas>
+<div id="st"></div>
+<script>
+var cv=document.getElementById("cv"), c=cv.getContext("2d");
+var img=new Image();
+img.onload=function(){
+  c.clearRect(0,0,760,760);
+  // 直接切片绘制（不用 mesh），验证图集坐标
+  var f={x:6,y:6,w:300,h:300};
+  c.drawImage(img,f.x,f.y,f.w,f.h, 10,10,300,300);
+  // mesh 版本
+  function mesh(im,f,x0,y0,w,h,cols){
+    cols=cols||9; var cw=w/cols, sw=f.w/cols, ov=1.25;
+    for(var i=0;i<cols;i++){
+      c.save();
+      c.translate(x0+cw*(i+0.5), y0+h);
+      c.drawImage(im,f.x+sw*i,f.y,sw,f.h, -cw*0.5-ov*0.5, -h, cw+ov, h);
+      c.restore();
+    }
+  }
+  mesh(img,f, 350, 400, 300, 300, 9);
+  document.getElementById("st").textContent="MESHDONE w=300 h=300 cols=9";
+};
+img.onerror=function(){ document.getElementById("st").textContent="IMG ERR"; };
+img.src="../portal/art/cat-atlas.png";
+</script>
+</body></html>

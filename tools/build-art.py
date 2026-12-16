@@ -22,6 +22,7 @@ RAW_CAT = os.path.join(ART, "raw2")
 RAW_FISH = os.path.join(ART, "raw")
 
 CAT_FRAMES = ["idle", "crouch", "leap", "reach", "land", "cheer", "runA", "runB"]
+CAT_FLIP = {"crouch"}          # 原画朝左的帧，入图集前镜像成朝右
 FISH_FRAMES = ["fish0"]
 CAT_H = 300          # 猫：idle 帧在图集里的像素高（约 2x 屏幕显示尺寸）
 FISH_H = 96
@@ -77,6 +78,22 @@ def bake_outline(im, color=(12, 44, 58), width=9, strength=0.85):
     return Image.alpha_composite(ink, im)
 
 
+def ground_line(im):
+    """估算这一帧踩地的那一行：逐列找最低的不透明像素，取 60 分位，
+    忽略尾巴尖、单只前爪这种极端值。有它之后，腾空/伸爪帧不会整只猫浮起来。"""
+    a = im.split()[3].point(lambda v: 255 if v > 24 else 0)
+    w, h = im.size
+    bottoms = []
+    for x in range(w):
+        bb = a.crop((x, 0, x + 1, h)).getbbox()
+        if bb:
+            bottoms.append(bb[3])
+    if not bottoms:
+        return h
+    bottoms.sort()
+    return bottoms[min(len(bottoms) - 1, int(len(bottoms) * 0.6))]
+
+
 def pack(frames, width=1024, pad=6):
     frames = sorted(frames, key=lambda f: -f["im"].height)
     x = y = pad
@@ -99,8 +116,12 @@ def pack(frames, width=1024, pad=6):
     return atlas, placed
 
 
-def build(name, names, rawdir, target_h, outline=False):
+def build(name, names, rawdir, target_h, outline=False, flip=None):
     ims = {n: load(rawdir, n) for n in names}
+    flip = flip or set()
+    for n in flip:
+        if n in ims:
+            ims[n] = ims[n].transpose(Image.FLIP_LEFT_RIGHT)
     k = target_h / ims[names[0]].height
     frames = []
     for n in names:
@@ -108,14 +129,15 @@ def build(name, names, rawdir, target_h, outline=False):
         w = max(1, int(round(im.width * k)))
         h = max(1, int(round(im.height * k)))
         s = im.resize((w, h), Image.LANCZOS)
-        frames.append({"name": n, "im": bake_outline(s) if outline else s})
+        baked = bake_outline(s) if outline else s
+        frames.append({"name": n, "im": baked, "gy": ground_line(baked)})
     atlas, placed = pack(frames)
     png = name + "-atlas.png"
     atlas.save(os.path.join(ART, png), optimize=True)
     data = {
         "meta": {"image": png, "size": [atlas.width, atlas.height], "scaleRef": target_h},
-        "frames": {f["name"]: {"x": f["x"], "y": f["y"], "w": f["im"].width, "h": f["im"].height}
-                   for f in placed},
+        "frames": {f["name"]: {"x": f["x"], "y": f["y"], "w": f["im"].width, "h": f["im"].height,
+                                 "gy": f["gy"]} for f in placed},
     }
     with open(os.path.join(ART, name + "-atlas.json"), "w", encoding="utf-8") as fp:
         json.dump(data, fp, ensure_ascii=False, indent=1)
@@ -123,16 +145,16 @@ def build(name, names, rawdir, target_h, outline=False):
     return data["frames"], data["meta"]
 
 
-cat_frames, cat_meta = build("cat", CAT_FRAMES, RAW_CAT, CAT_H)
+cat_frames, cat_meta = build("cat", CAT_FRAMES, RAW_CAT, CAT_H, flip=CAT_FLIP)
 fish_frames, fish_meta = build("fish", FISH_FRAMES, RAW_FISH, FISH_H, outline=True)
 
 manifest = {
     "version": 2,
     "characters": {
         "cat": {"atlas": cat_meta["image"], "size": cat_meta["size"],
-                "cols": 9, "unit": round(203 / 300, 4)},
+                "cols": 18, "unit": round(203 / 300, 4)},
         "fish": {"atlas": fish_meta["image"], "size": fish_meta["size"],
-                 "cols": 6, "unit": 0.0},
+                 "cols": 14, "unit": 0.0},
     },
     "frames": {"cat": cat_frames, "fish": fish_frames},
 }

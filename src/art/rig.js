@@ -1,3 +1,4 @@
+
 /* ============================================================
  * RIG · 角色渲染框架（位图图集 + 网格变形）
  * ------------------------------------------------------------
@@ -78,25 +79,33 @@ var RIG = (function () {
   };
 
   /* ---------- 网格变形 ---------- */
-  /* warp(u) ⇒ {sy,rot,ox,oy}：u 是该列在角色上的横向位置 0..1
+  /* warp(u) ⇒ {sy,ox,oy}：u 是该列在角色上的横向位置 0..1
      坐标约定：x0 是角色左边界，baseY 是"列底边"在局部坐标里的 y；
-     每列从 baseY 向上画 h 高，绕自身底边缩放/旋转。 */
-  function deform(c, img, fr, x0, baseY, w, h, cols, warp) {
+     每列从 baseY 向上画 h 高。
+
+     【为什么不再逐列旋转】
+     逐列 rotate 时，每一列绕自己底边中点转，列与列之间会在顶部张开楔形缺口，
+     缺口靠"加宽重叠"只能盖住一部分，盖不住的就是用户看到的"画面分开"。
+     所以这里只做"平移 + 纵向缩放"：列宽不变、左右邻列贴合，
+     弯曲感来自 ox 沿 u 的连续函数，永远不会有缝。整只角色的前倾/后仰
+     交给外层一次 rotate（刚体旋转，天然无缝）。 */
+  function deform(c, img, fr, x0, baseY, w, h, cols, warp, shiftY) {
+    baseY += shiftY || 0;
     var cw = w / cols;
     var sw = fr.w / cols;
-    var ov = Math.max(1.5, cw * 0.16);      /* 列间重叠，消接缝 */
+    /* 列之间绝对不能重叠：半透明角色（水里的鱼是 alpha 0.52）叠一条边就会
+       双重合成出一条亮纹，看起来就是"画面被切成一条一条"。这里严格首尾相接。 */
+    var ov = 0;
     for (var i = 0; i < cols; i++) {
       var u = (i + 0.5) / cols;
       var d = warp ? warp(u) : null;
-      var rot = d && d.rot ? d.rot : 0;
       var sy = d && d.sy !== undefined ? d.sy : 1;
       var ox = d && d.ox !== undefined ? d.ox * w : 0;
       var oy = d && d.oy !== undefined ? d.oy * h : 0;
       c.save();
-      c.translate(x0 + cw * (i + 0.5) + ox, baseY + oy);
-      if (rot) c.rotate(rot);
+      c.translate(x0 + cw * i + ox, baseY + oy);
       if (sy !== 1) c.scale(1, sy);
-      c.drawImage(img, fr.x + sw * i, fr.y, sw, fr.h, -cw * 0.5 - ov * 0.5, -h, cw + ov, h);
+      c.drawImage(img, fr.x + sw * i, fr.y, sw, fr.h, 0, -h, cw + ov, h);
       c.restore();
     }
   }
@@ -120,21 +129,15 @@ var RIG = (function () {
   /* ---------- 猫 ---------- */
 
   R.define("cat", {
-    cols: 9, anchor: "feet",
+    cols: 18, anchor: "feet",
     breath: 0.010, leanGain: 0.55, tailFrom: 0.70, tailSwing: 0.052, tailRoll: 0.055
   });
 
   /* 姿势表：把游戏状态翻成帧名。加姿势只改这张表 */
   function catPose() {
     if (Game.mode === "perform" || Game.mode === "clear") return "cheer";
-    var h = Game.hop;
-    if (h && h.on) {
-      var u = clamp(h.t / (h.dur || 0.62), 0, 1);
-      if (u < 0.30) return "run";
-      if (u < 0.42) return "crouch";
-      if (u < 0.84) return "leap";
-      return "land";
-    }
+    var P = Game.pounce;
+    if (P && P.on) return P.pose || "run";       /* 扑鱼：跑 → 蹲 → 腾空 → 落地 → 跑回 */
     var p = Game.paw;
     if (p) {
       if (p.state === "slap" || p.state === "grip") return "reach";
@@ -150,6 +153,12 @@ var RIG = (function () {
     return "idle";
   }
 
+  /* 每帧地面线换算成场景单位：让脚始终踩在 baseY 上，而不是每帧 bbox 的底边 */
+  function catShift(fr) {
+    if (!fr || fr.gy === undefined) return 0;
+    return (fr.h - fr.gy) * chars.cat.cfg.unit;
+  }
+
   R.catReady = function () { return R.ready("cat"); };
 
   /* 返回 true 表示已经用位图画完，调用方直接 return */
@@ -160,7 +169,8 @@ var RIG = (function () {
 
     var cfg = c0.cfg, t = Game.t || 0;
     var pose = catPose();
-    var key = pose === "run" ? (((t * 9) | 0) % 2 ? "runA" : "runB") : pose;
+    var quick = (Game.pounce && Game.pounce.on) ? 13 : 9;   /* 跑动帧频，冲刺时更快 */
+    var key = pose === "run" ? (((t * quick) | 0) % 2 ? "runA" : "runB") : pose;
     var fr = R.frame("cat", key);
     if (!fr) return false;
 
@@ -172,32 +182,34 @@ var RIG = (function () {
     var c = ctx;
 
     c.save();
-    c.scale(1 / sq, sq);                    /* 整体挤压/拉伸（保留原系统语义） */
+    if (sq !== 1) c.scale(1 / sq, sq);       /* 整体挤压/拉伸（保留原系统语义） */
+    /* 前倾：整只猫绕脚底刚体旋转一次。逐列转会把身体撕成一瓣一瓣 */
+    if (lean) c.rotate(lean * cfg.leanGain * 0.5);
 
     var warp = function (u) {
-      var rot = lean * cfg.leanGain, sy = 1, ox = 0;
+      var sy = 1, ox = 0;
       sy += cfg.breath * br * (0.45 + 0.55 * u);
       if (pose === "cheer") sy += 0.006 * br * u;
       if (pose === "crouch") sy *= 1 - 0.012 * Math.abs(Math.sin(t * 7));
-      if (pose === "leap") sy *= 1 + 0.020 * Math.sin(t * 6);
+      if (pose === "leap") sy *= 1 + 0.018 * Math.sin(t * 6);
       if (pose === "land") sy *= 1 - 0.015 * Math.abs(Math.sin(t * 9));
       if (u > cfg.tailFrom) {
         var k = (u - cfg.tailFrom) / (1 - cfg.tailFrom);
         ox += Math.sin(ph * 1.35 + 0.7) * cfg.tailSwing * k * k;
-        rot += Math.sin(ph * 1.35) * cfg.tailRoll * k;
+        sy *= 1 + 0.008 * Math.sin(ph * 1.35 + 1.4) * k;
       }
-      return { rot: rot, sy: sy, ox: ox };
+      return { sy: sy, ox: ox };
     };
 
     /* 面朝右：直接按图（新原画就是朝右），需要反过来时改 cfg.flip */
-    deform(c, c0.img, fr, -w * 0.5, 0, w, h, cfg.cols, warp);
+    deform(c, c0.img, fr, -w * 0.5, 0, w, h, cfg.cols, warp, catShift(fr));
     c.restore();
     return true;
   };
 
   /* ---------- 鱼 ---------- */
 
-  R.define("fish", { cols: 6, unit: 0, anchor: "center", tailFrom: 0.72, tailSwing: 0.10, tailRoll: 0.10 });
+  R.define("fish", { cols: 14, unit: 0, anchor: "center", tailFrom: 0.52, tailSwing: 0.085, tailRoll: 0.10 });
 
   /* 返回 true 表示已经用位图画完 */
   R.food = function (x, y, type, r, rot, opt) {
@@ -210,7 +222,7 @@ var RIG = (function () {
     var k = (r * 3.05) / fr.w;
     var w = fr.w * k, h = fr.h * k;
     var cfg = c0.cfg, c = ctx, t = Game.t || 0;
-    var ph = t * 7.4 + (x + y) * 0.03;
+    var ph = t * 6.2 + (x + y) * 0.03;
     var dir = opt && opt.dir ? opt.dir : 1;
 
     c.save();
@@ -218,14 +230,13 @@ var RIG = (function () {
     c.rotate(rot || 0);
     c.scale((opt && opt.sx ? opt.sx : 1) * dir, opt && opt.sy ? opt.sy : 1);
 
+    /* 摆尾：整条鱼是一条连续的正弦波，越靠尾部幅值越大（k² 收紧根部，
+       保证头和身体几乎不动），只平移不旋转，所以永远不会断开 */
     var warp = function (u) {
-      var ox = 0, r2 = 0;
-      if (u > cfg.tailFrom) {
-        var q = (u - cfg.tailFrom) / (1 - cfg.tailFrom);
-        ox += Math.sin(ph) * cfg.tailSwing * q * q;
-        r2 += Math.sin(ph - 0.5) * cfg.tailRoll * q;
-      }
-      return { rot: r2, ox: ox };
+      var k2 = u > cfg.tailFrom ? (u - cfg.tailFrom) / (1 - cfg.tailFrom) : 0;
+      var ox = Math.sin(ph - k2 * 1.4) * cfg.tailSwing * k2 * k2;
+      var sy = 1 + 0.02 * Math.sin(ph - k2 * 1.4 + 0.8) * k2;
+      return { ox: ox, sy: sy };
     };
 
     deform(c, c0.img, fr, -w * 0.5, h * 0.5, w, h, cfg.cols, warp);
