@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>patrol strip</title>
+<style>html,body{margin:0;background:#fff;overflow:hidden}
+#game{position:fixed;left:-1600px;top:0;width:500px;height:932px}
+#strip{position:fixed;left:0;top:0;z-index:9}</style>
+</head><body>
+<canvas id="game"></canvas>
+<canvas id="strip"></canvas>
+<script>window.ART_BASE="../portal/art/";</script>
+<script src="../portal/game.js"></script>
+<script>
+(function(){
+  var q=new URLSearchParams(location.search);
+  var lv=+(q.get("lv")||3);
+  var secs=+(q.get("secs")||0.2);
+  var cols=4, rows=6, tw=250, th=466;
+  var strip=document.getElementById("strip");
+  strip.width=cols*tw; strip.height=rows*th;
+  var sc=strip.getContext("2d");
+  sc.fillStyle="#fff"; sc.fillRect(0,0,strip.width,strip.height);
+  var started=false;
+  function go(){
+    if(started) return; started=true;
+    try{
+      startLevel(lv);
+      Game.introT=0; Game.hintT=0;
+      var n=cols*rows, step=Math.max(1,Math.round(secs/0.05));
+      for(var i=0;i<n;i++){
+        for(var k=0;k<step;k++) update(0.05);
+        try{ render(0.016); }catch(e){ throw new Error("render:"+e.message); }
+        sc.drawImage(cv, (i%cols)*tw, Math.floor(i/cols)*th, tw, th);
+        sc.strokeStyle="#ccc"; sc.strokeRect((i%cols)*tw+.5, Math.floor(i/cols)*th+.5, tw-1, th-1);
+      }
+      try{ window.update=function(){}; }catch(e){}
+      Game.timeScale=0;
+      document.title="STRIP ok "+Math.round(Game.catPatrol.x);
+    }catch(e){
+      sc.fillStyle="#fff"; sc.fillRect(0,0,strip.width,120);
+      sc.fillStyle="#c00"; sc.font="18px monospace";
+      sc.fillText("ERR "+e.message, 10, 40);
+      document.title="ERR "+e.message;
+    }
+  }
+  setTimeout(go, 1000);
+})();
+</script>
+</body></html>

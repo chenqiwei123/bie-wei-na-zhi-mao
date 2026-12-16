@@ -146,6 +146,9 @@ var RIG = (function () {
         if (s === "jump" || s === "air" || s === "catch" || s === "hook") return "crouch";
       }
     }
+    /* 岸边巡视用待机帧慢走（跑动帧是大跨步腾空的姿势，慢走时会像在飞），
+       步态靠调用方的上下颠 + 压扁伸展来表达 */
+    if (Game.catPatrol && Game.catPatrol.moving) return "idle";
     return "idle";
   }
 
@@ -158,7 +161,9 @@ var RIG = (function () {
 
     var cfg = c0.cfg, t = Game.t || 0;
     var pose = catPose();
-    var quick = (Game.pounce && Game.pounce.on) ? 13 : 9;
+    /* 帧交替速度：冲刺最快、巡视是散步、其余居中 */
+    var quick = (Game.pounce && Game.pounce.on) ? 13
+              : ((Game.catPatrol && Game.catPatrol.moving) ? 6.5 : 9);
     var key = pose === "run" ? (((t * quick) | 0) % 2 ? "runA" : "runB") : pose;
     var fr = R.frame("cat", key);
     if (!fr) return false;
@@ -179,6 +184,7 @@ var RIG = (function () {
     if (pose === "idle")   sy *= 1 + 0.006 * br;                          /* 呼吸 */
 
     c.save();
+    if (S.flip) c.scale(-1, 1);                /* 转身：整图镜像，姿态参数不用重算 */
     if (sq !== 1) c.scale(1 / sq, sq);
 
     /* 前倾：绕前爪支点旋转，尾巴在远端自然扫动，头不会跟着甩 */

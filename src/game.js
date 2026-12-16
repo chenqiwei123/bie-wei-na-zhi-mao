@@ -182,11 +182,12 @@ const Game = {
   jumpTimer:.9, overDelay:0, adUsed:false, mercy:false, heartT:1, timeFlash:0,
   tug:null,
   pounce:null,                               /* 扑鱼动作：跑过去 → 起跳 → 抓 → 落回 */
+  catPatrol:{x:0,face:1,v:0,t:1,mode:"pause",stride:0,moving:false,alert:false},
   paw:{state:"rest",t:0,dur:0,item:null,hit:false,tip:{x:0,y:0},pos:null,from:null},
   comboPop:0, missPop:0, basketPop:0,
   timeScale:1, shake:0, mood:"cold", moodTimer:0,
   hintT:0, hintMsg:"", hintMsgT:0,
-  perform:{t:0,cap:"",snap:null,shot:false,rage:false,bones:null,burst:false},
+  perform:{t:0,cap:"",snap:null,shot:false,rage:false,bones:null,burst:false,landed:false},
   t:0, overReason:"", resStars:1, perk:null,
   introT:0, resGain:0, resFirst:false, resGift:false,
   paused:false,
@@ -439,8 +440,23 @@ function catGround(){ return isPlayMode()? L.catFeetY : (L.groundY+(Game.mode===
 /* 扑鱼动作进行中时，猫的"落点"和"站位"由扑鱼状态接管 */
 function pounceLive(){ const P=Game.pounce; return (P&&P.on)?P:null; }
 
+/* 猫在岸边能走到的范围：按位图猫的真实显示宽度留边，别让半个身子跑出屏幕 */
+function catBounds(){
+  const cs=catScale();
+  let unit=.6767, fw=299;
+  if(typeof ART_DATA!=="undefined"&&ART_DATA){
+    const m=ART_DATA.characters&&ART_DATA.characters.cat;
+    const f=ART_DATA.frames&&ART_DATA.frames.cat&&ART_DATA.frames.cat.idle;
+    if(m&&m.unit) unit=m.unit;
+    if(f&&f.w) fw=f.w;
+  }
+  const hw=fw*unit*cs*0.5+14*cs;
+  return {l:Math.max(W*.02,hw), r:Math.min(W*.98,W-hw)};
+}
+
 function catXNow(){
   const P=pounceLive(); if(P) return P.x;
+  if(isPlayMode()&&Game.catPatrol&&Game.catPatrol.x>0) return Game.catPatrol.x;
   return isPlayMode()? L.playCatX : L.catX;
 }
 
@@ -1325,6 +1341,9 @@ var RIG = (function () {
         if (s === "jump" || s === "air" || s === "catch" || s === "hook") return "crouch";
       }
     }
+    /* 岸边巡视用待机帧慢走（跑动帧是大跨步腾空的姿势，慢走时会像在飞），
+       步态靠调用方的上下颠 + 压扁伸展来表达 */
+    if (Game.catPatrol && Game.catPatrol.moving) return "idle";
     return "idle";
   }
 
@@ -1337,7 +1356,9 @@ var RIG = (function () {
 
     var cfg = c0.cfg, t = Game.t || 0;
     var pose = catPose();
-    var quick = (Game.pounce && Game.pounce.on) ? 13 : 9;
+    /* 帧交替速度：冲刺最快、巡视是散步、其余居中 */
+    var quick = (Game.pounce && Game.pounce.on) ? 13
+              : ((Game.catPatrol && Game.catPatrol.moving) ? 6.5 : 9);
     var key = pose === "run" ? (((t * quick) | 0) % 2 ? "runA" : "runB") : pose;
     var fr = R.frame("cat", key);
     if (!fr) return false;
@@ -1358,6 +1379,7 @@ var RIG = (function () {
     if (pose === "idle")   sy *= 1 + 0.006 * br;                          /* 呼吸 */
 
     c.save();
+    if (S.flip) c.scale(-1, 1);                /* 转身：整图镜像，姿态参数不用重算 */
     if (sq !== 1) c.scale(1 / sq, sq);
 
     /* 前倾：绕前爪支点旋转，尾巴在远端自然扫动，头不会跟着甩 */
@@ -1879,6 +1901,7 @@ function drawArm(from,tip,w=15,fur=P.orangeL,ink=P.ink,curve=0,noPaw=false){
 function drawCatScene(dt){
   const cs=catScale(), cx=catXNow(), gy=catGround();
   const c=Game.cat;
+  c.flip=false; c.lean=0;                                  /* 每帧重置，别把上一段的朝向/倾角带过来 */
 
   if(Game.mode==="perform"){
     const px0=L.W*0.45;
@@ -1923,23 +1946,24 @@ function drawCatScene(dt){
     }
     const p=Game.perform.t-(Game.perform.rage?1.05:0);
     if(p<1.35){
-      const k=easeOut(clamp(p/.3,0,1));
-      const ped=Math.sin(p*22);
-      c.airLegs=[
-        {x:-34,y:-40,a:-.38+.26*ped,k:.42},
-        {x:-24,y:-46,a:-.70+.26*ped,k:.26},
-        {x:28,y:-46,a:-2.30-.24*ped,k:-.30},
-        {x:38,y:-40,a:-2.62-.24*ped,k:-.46}
-      ];
+      /* 整圈翻跟斗：位图猫不再配矢量腿，改用连续的 360° 旋转 + 起跳高度变化把动作演出来，
+         否则会停在 -90° 那一个姿势上一秒钟，看着像卡住 */
+      const k=clamp(p/1.35,0,1);
+      const e=easeOut(k);
+      const hop=Math.sin(Math.PI*Math.min(1,k*1.05))*30*cs;
+      c.airLegs=null;
       ctx.save();
-      ctx.translate(px0+16*cs,gy-44*cs);
-      ctx.rotate(-Math.PI/2*k);
+      ctx.translate(px0+16*cs,gy-44*cs-hop);
+      ctx.rotate(-TAU*e);
       ctx.scale(cs,cs); ctx.translate(0,80);
       drawCat(c,save.catSkin);
-      drawAirLegs(c);
       ctx.restore();
-      c.airLegs=null;
-      if(p>.25&&chance(dt*10)) spawnDust(px0+16*cs+(chance(.5)?-1:1)*40*cs,gy-8*cs,1,"#B99C77");
+      if(k<.12&&chance(dt*14)) spawnDust(px0+16*cs+(chance(.5)?-1:1)*40*cs,gy-8*cs,1,"#B99C77");
+      if(k>.94&&!Game.perform.landed){
+        Game.perform.landed=true;
+        spawnDust(px0+16*cs,gy-6*cs,5,"#C6A97F");
+        Sfx.plop();
+      }
     }else if(p<3.05){
       const ang=p*12.2;
       const rx=30*cs, ry=9*cs;
@@ -1978,7 +2002,8 @@ function drawCatScene(dt){
       ctx.save();
       ctx.translate(px0,gy); ctx.scale(cs,cs);
       drawCat(c,save.catSkin);
-      drawArm({x:26,y:-96},{x:20,y:-140},11,P.orangeL,P.ink,-6);
+      if(!(typeof RIG!=="undefined"&&RIG.catReady&&RIG.catReady()))
+        drawArm({x:26,y:-96},{x:20,y:-140},11,P.orangeL,P.ink,-6);  /* 位图猫自带举爪，别叠矢量手臂 */
       ctx.restore();
       c.tongue=0;
     }else{
@@ -1991,7 +2016,11 @@ function drawCatScene(dt){
     return;
   }
 
-  const bob=Math.sin(Game.t*1.6)*1.2*cs;
+  const pt=Game.catPatrol;
+  const walking=!!(pt&&pt.moving);
+  const bob=walking
+    ? Math.abs(Math.sin(pt.stride))*2.4*cs                 /* 小跑的上下颠 */
+    : Math.sin(Game.t*1.6)*1.2*cs;                          /* 站着呼吸 */
   const P=pounceLive();
   if(P&&P.on){
     /* 冲刺速度线：往猫身后拖三条淡影，读起来就是"跑得快" */
@@ -2005,24 +2034,38 @@ function drawCatScene(dt){
       }
       ctx.restore();
     }
+    /* 接触阴影：没有影子猫会像贴纸一样飘在水线上 */
+    ctx.save(); ctx.globalAlpha=.17; ctx.fillStyle="#2E2416";
+    ellipse(ctx,cx,P.y+1.5*cs,42*cs*(P.sx||1),6.5*cs); ctx.fill(); ctx.restore();
     ctx.save();
     ctx.translate(cx,P.y);
     ctx.scale(cs*(P.sx||1),cs*(P.sy||1));
     if(P.rot) ctx.rotate(P.rot);
+    c.flip=(P.fishX<P.x);                                  /* 始终面朝要扑的那条鱼 */
     drawCat(c,save.catSkin);
     ctx.restore();
     c.airLegs=null;
     return;
   }
+  /* 接触阴影：跟着猫走，脚下有落地感 */
+  ctx.save(); ctx.globalAlpha=.17; ctx.fillStyle="#2E2416";
+  const shw=(44+Math.abs(bob)*2)*cs;
+  ellipse(ctx,cx,gy+1.5*cs,shw,7*cs); ctx.fill(); ctx.restore();
   ctx.save();
   ctx.translate(cx,gy+bob);
   ctx.scale(cs,cs);
+  c.flip=pt?(pt.face<0):false;                             /* 走动/停下都保持面朝的方向 */
+  c.lean=walking?(pt.face*.05+Math.sin(pt.stride)*.035)   /* 走动：身体轻微前后晃 */
+                :(Math.sin(Game.t*1.25)*.10);              /* 停下：左右张望 */
+  c.squash=walking?(1+Math.sin(pt.stride*2)*.022):1;       /* 步态：一压一伸 */
   drawCat(c,save.catSkin);
   ctx.restore();
   c.airLegs=null;
 }
 
 function drawAirLegs(c){
+  /* 位图猫自己就带四条腿，再叠矢量腿就变八条腿（闯关成功翻跟斗时会暴露） */
+  if(typeof RIG!=="undefined"&&RIG.catReady&&RIG.catReady()) return;
   (c.airLegs||[]).forEach(l=>{
     ctx.save();
     ctx.translate(-2,l.y+20); ctx.rotate(l.a);
@@ -2545,12 +2588,64 @@ function onTimeUp(){
 /* ---------- 扑鱼（视觉层）：看到鱼就冲过去抓 ----------
    只驱动"猫怎么动"，命中判定仍在点击那一刻算完，所以不会改变难度。
    鱼会等猫扑到位（f.hold）才飞向鱼筐，观感上就是"猫抓到 → 鱼进筐"。 */
+/* ---------- 猫的巡视：沿水岸走动、停下张望；鱼一冒头就转向它并小跑逼近 ---------- */
+function updateCatPatrol(d){
+  const P=Game.catPatrol;
+  if(!P) return;
+  const cs=L.cs, B=catBounds();
+  if(!P.x||P.x<=0) P.x=L.playCatX;
+  if(Game.mode!=="play"||pounceLive()||Game.introT>0){ P.moving=false; return; }
+
+  /* 有鱼跃出水面：立刻转身面向它，脚下小跑靠过去，蓄势等玩家出手 */
+  let jump=null;
+  for(let i=0;i<Game.fish.length;i++){
+    const f=Game.fish[i];
+    if(f&&(f.state==="jump"||f.state==="tug")){ jump=f; break; }
+  }
+  if(jump){
+    P.alert=true; P.t=0;
+    P.face=(jump.x>=P.x)?1:-1;
+    const want=clamp(jump.x-148*cs,B.l,B.r);
+    const dx=want-P.x, lim=104*cs*d;
+    if(Math.abs(dx)>2*cs){
+      P.x+=Math.sign(dx)*Math.min(Math.abs(dx),lim);
+      P.moving=true; P.stride+=d*15;
+    }else{
+      P.moving=false;
+    }
+    return;
+  }
+  P.alert=false;
+
+  /* 平时：走一段、停一段，停下时张望；碰到边界自动掉头 */
+  P.t-=d;
+  if(P.mode==="walk"){
+    P.v=lerp(P.v,44*cs,.10);
+    P.x+=P.face*P.v*d;
+    P.stride+=d*(8+P.v*.06);
+    P.moving=P.v>3;
+    if(P.x<=B.l){ P.x=B.l; P.face=1; P.t=Math.min(P.t,.15); }
+    if(P.x>=B.r){ P.x=B.r; P.face=-1; P.t=Math.min(P.t,.15); }
+    if(P.t<=0){ P.mode="pause"; P.t=rand(.55,1.6); }
+  }else{
+    P.v=lerp(P.v,0,.18); P.moving=false;
+    if(P.t<=0){
+      P.mode="walk"; P.t=rand(.9,2.3);
+      if(chance(.34)) P.face*=-1;                  /* 走一阵偶尔掉头 */
+      if(P.x<B.l+26*cs) P.face=1;
+      if(P.x>B.r-26*cs) P.face=-1;
+    }
+  }
+}
+
 function startPounce(f){
   if(Game.mode!=="play"||!f) return null;
-  const cs=L.cs, feetY=L.catFeetY, home=L.playCatX;
+  const cs=L.cs, feetY=L.catFeetY, home=catXNow();
   const from=pounceLive()?{x:Game.pounce.x,y:Game.pounce.y}:{x:home,y:feetY};
-  /* 站到"嘴刚好碰到鱼"的位置：头像前探一点，鱼就在脸前方，不会糊在胸口 */
-  const tx=clamp(f.x-132*cs,W*0.10,W*0.80);
+  /* 站到"嘴刚好碰到鱼"的位置：头像前探一点，鱼就在脸前方，不会糊在胸口。
+     猫在哪一侧就从哪一侧扑过去，不会从鱼身上穿过去再回头 */
+  const side=(f.x>=from.x)?-1:1;
+  const tx=clamp(f.x+side*132*cs,W*0.10,W*0.80);
   const dist=Math.abs(tx-from.x);
   const dash=clamp(dist/1350,0.10,0.26);
   const push=0.09, air=0.26, land=0.10, back=0.30;
@@ -2685,6 +2780,7 @@ function updatePlay(d,rt){
     if(g.jumpTimer<=0) scheduleJump();
   }
   updatePaw(d);
+  updateCatPatrol(d);
   updatePounce(d);
   if(g.overDelay>0){
     g.overDelay-=rt;
@@ -2819,6 +2915,7 @@ function startLevel(lv){
   Game.hintT=(lv<=2)?5.0:0; Game.hintMsg=""; Game.hintMsgT=0;
   Game.paw={state:"rest",t:0,dur:0,item:null,hit:false,tip:{x:0,y:0},pos:null,from:null};
   Game.pounce=null;
+  Game.catPatrol={x:L.playCatX,face:1,v:0,t:.6,mode:"pause",stride:0,moving:false,alert:false};
   Game.comboPop=0; Game.missPop=0; Game.basketPop=0; Game.moodTimer=0; Game.overReason="";
   save.plays=(save.plays||0)+1;
   Game.mode="play"; Game.shake=0; Game.timeScale=1; Game.paused=false;
@@ -2833,7 +2930,7 @@ function startPerform(){
   if(Game.mode==="perform"||Game.mode==="clear") return;
   Game.mode="perform"; Game.tug=null;
   Game.perform.t=0; Game.perform.snap=null; Game.perform.shot=false;
-  Game.perform.bones=null; Game.perform.burst=false;
+  Game.perform.bones=null; Game.perform.burst=false; Game.perform.landed=false;
   Game.perform.rage=(Game.catBones>=3);
   Game.perform.cap="它已经不认识自己了";
   Game.fish=[];

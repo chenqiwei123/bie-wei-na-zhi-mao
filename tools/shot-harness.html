@@ -74,6 +74,15 @@ try{
 <script>
 (function(){
   var q = new URLSearchParams(location.search);
+  /* 固定随机种子：同 seed 的不同 sim 步数可以拼成连续动画帧 */
+  var seed = q.get("seed");
+  if (seed !== null){
+    var s0 = (+seed || 1) >>> 0;
+    Math.random = function(){
+      s0 = (s0 * 1664525 + 1013904223) >>> 0;
+      return s0 / 4294967296;
+    };
+  }
   var lv = +(q.get("lv") || 1);
   var at = +(q.get("at") || 700);      // 进关时间
   var pose = q.get("pose") || "air";   // air=鱼在空中 / play=自然进行
@@ -138,6 +147,15 @@ try{
           dv.textContent = document.title;
           document.body.appendChild(dv);
         }
+      } else if (pose === "perform"){
+        /* 闯关成功表演：推进 pt 秒后冻帧，用来检查猫有没有多出腿 */
+        Game.toastT = 0; Game.introT = 0;
+        Game.caught = Game.target; Game.catBones = +(q.get("bones") || 0);
+        startPerform();
+        var pn = Math.round((+(q.get("pt") || 0.4)) / 0.02);
+        for (var pi = 0; pi < pn; pi++) update(0.02);
+        try { window.update = function () {}; } catch (e) {}
+        Game.timeScale = 0;
       } else if (pose === "clear"){
         Game.toastT = 0;
         Game.caught = Game.target; Game.catBones = 0; Game.crit = 2; Game.maxCombo = 5;
@@ -173,6 +191,20 @@ try{
     }catch(e){ document.title = "ERR:" + e.message; }
   }, at);
 
+  /* 确定性推进 sim 步（0.05s/步）后冻帧，用来看猫的巡视轨迹 */
+  var simN = +(q.get("sim") || 0);
+  if (simN > 0){
+    setTimeout(function(){
+      try{
+        Game.introT = 0; Game.hintT = 0;
+        for (var i = 0; i < simN; i++) update(0.05);
+        try { window.update = function () {}; } catch (e) {}
+        Game.timeScale = 0;
+        if (q.get("cf")) { Game.catPatrol.face = +q.get("cf"); Game.catPatrol.moving = q.get("cmv") !== "0"; }
+      }catch(e){ document.title = "SIMERR " + e.message; }
+    }, at + 300);
+  }
+
   if (q.get("probe")){
     setTimeout(function(){
       var steps = +(q.get("sim") || 0);
@@ -192,9 +224,12 @@ try{
       d.style.cssText = "position:fixed;left:0;top:0;z-index:99;background:#000;color:#0f0;font:11px monospace;padding:4px;white-space:pre";
       d.textContent = "W=" + W + " H=" + H + " DPR=" + DPR + " S=" + UISCALE +
         "\niw=" + window.innerWidth + " ih=" + window.innerHeight + " dpr=" + window.devicePixelRatio +
-        "\ncw=" + c.width + " ch=" + c.height + " rect=" + r.width + "x" + r.height;
+        "\ncw=" + c.width + " ch=" + c.height + " rect=" + r.width + "x" + r.height +
+        "\npatrol=" + JSON.stringify(Game.catPatrol) +
+        "\nB=" + JSON.stringify(catBounds()) + " cs=" + (+catScale()).toFixed(2) +
+        "\nmode=" + Game.mode + " introT=" + (+Game.introT).toFixed(2) + " ts=" + Game.timeScale;
       document.body.appendChild(d);
-    }, 1200);
+    }, 2600);
   }
 })();
 </script>
