@@ -4036,10 +4036,10 @@ function drawPlay(dt){
   drawBG(Game.t);
   drawPond(dt);
   drawBasket();
+  drawFishAll();          /* 水里/跃起的鱼在水面之后、猫之前：猫在岸边更靠前，鱼不该糊在猫身上 */
   drawCatScene(dt);
   drawBonePile();
   drawShadowLayer();
-  drawFishAll();
   drawPawLayer();
   drawParticles();
   drawFloaters();
