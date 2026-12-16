@@ -1,0 +1,18 @@
+{
+ "meta": {
+  "image": "fish-atlas.png",
+  "size": [
+   1024,
+   128
+  ],
+  "scaleRef": 96
+ },
+ "frames": {
+  "fish0": {
+   "x": 6,
+   "y": 6,
+   "w": 119,
+   "h": 96
+  }
+ }
+}
