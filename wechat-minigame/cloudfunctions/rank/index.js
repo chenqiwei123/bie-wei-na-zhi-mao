@@ -59,15 +59,18 @@ exports.main = async (event) => {
   const rows = (res.data || []).map((r) => ({
     id: r.uid || r.openid || r._id,
     n: r.name || "神秘玩家",
-    s: r.score || 0, st: r.star || 0, f: r.fish || 0, c: r.combo || 0, t: r.at || 0
+    s: r.score || 0, st: r.star || 0, f: r.fish || 0, c: r.combo || 0, t: r.at || 0,
+    me: r.openid === OPENID          /* 自己那行：客户端据此高亮 + 打「我」标 */
   }));
 
-  let rank = 0;
-  const mine = await withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get());
-  if (mine.data && mine.data.length) {
-    const my = mine.data[0].score || 0;
-    const cnt = await db.collection(COL).where({ score: _.gt(my) }).count();
+  let rank = 0, mine = null;
+  const own = await withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get());
+  if (own.data && own.data.length) {
+    const my = own.data[0];
+    const cnt = await db.collection(COL).where({ score: _.gt(my.score || 0) }).count();
     rank = (cnt.total || 0) + 1;
+    /* 我的最好成绩（可能不在前 N，客户端用它钉在列表底部） */
+    mine = { n: my.name || "抓鱼小猫", s: my.score || 0, st: my.star || 0, c: my.combo || 0 };
   }
-  return { ok: true, list: rows, rank };
+  return { ok: true, list: rows, rank, mine };
 };

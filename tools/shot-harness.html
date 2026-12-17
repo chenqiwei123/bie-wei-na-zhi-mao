@@ -205,6 +205,20 @@ try{
           save.stars = {1:3,2:3,3:2,4:1};
           openRank();
           if (q.get("rtab")) Rank.tab = +q.get("rtab");
+          /* 预览「我不在前 N 名」时的底部钉位行 */
+          var mrq = +(q.get("myrank") || 0);
+          if (mrq > 0){
+            var pinned = q.get("pinned") === "1", tries = 0;
+            var tm = setInterval(function(){
+              if (Rank.state === "ok"){
+                if (pinned) Rank.list = Rank.list.filter(function(p){ return p.id !== save.uid; });
+                Rank.myRank = mrq;
+                Rank.mine = { n: save.nick, s: save.catches, st: 9, c: save.bestCombo };
+                clearInterval(tm); return;
+              }
+              if (++tries > 60) clearInterval(tm);
+            }, 100);
+          }
         } else {
           Game.mode = "home"; Scene = sc;
         }

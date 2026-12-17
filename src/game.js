@@ -4718,7 +4718,7 @@ const RANK_CFG = {
   base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
 };
 
-const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0 };
+const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null };
 
 function rankBase(){
   if(RANK_CFG.base) return RANK_CFG.base.replace(/\/+$/,"");
@@ -4835,8 +4835,14 @@ function rankFetch(force){
       if(err||!res||!res.ok){
         Rank.state="err"; Rank.err=String((err&&err.message)||(res&&res.msg)||"云函数返回异常"); return;
       }
-      Rank.list=(res.list||[]).slice(0,RANK_CFG.limit);
+      const raw=(res.list||[]).slice(0,RANK_CFG.limit);
+      Rank.list=raw.map(function(p){
+        return { id:String(p.id||p.uid||""), n:String(p.n||p.name||"神秘玩家").slice(0,10),
+                 s:+p.s||0, st:+p.st||0, f:+p.f||0, c:+p.c||0, t:+p.t||0,
+                 me:!!p.me || (!!save.uid && String(p.id||p.uid||"")===save.uid) };
+      });
       Rank.myRank=+res.rank||0;
+      Rank.mine=res.mine||null;
       Rank.state="ok"; Rank.at=now;
     });
     return;
@@ -4877,8 +4883,11 @@ function rankSubmit(force){
 }
 
 function rankMyPos(){
-  if(!save.uid) return 0;
-  for(let i=0;i<Rank.list.length;i++) if(Rank.list[i].id===save.uid) return i+1;
+  if(Rank.myRank) return Rank.myRank;
+  for(let i=0;i<Rank.list.length;i++){
+    const p=Rank.list[i];
+    if(p.me || (save.uid && p.id===save.uid)) return i+1;
+  }
   return 0;
 }
 
@@ -4922,14 +4931,21 @@ function drawRank(dt){
   drawCatChip(cx+34,cy+chh/2,save.catSkin);
 
   const pos=Rank.myRank||rankMyPos();
+  const nickTxt=String(save.nick||"抓鱼小猫");
   ctx.save();
-  ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
-  ctx.fillText(String(save.nick||"抓鱼小猫"),cx+58,cy+17);
+  /* 「我」徽章：让人一眼认出自己那行 */
+  ctx.beginPath(); rr(ctx,cx+56,cy+9,18,16,5);
+  ctx.fillStyle=P.orange; ctx.fill();
+  ctx.font="900 9.5px "+FONT; ctx.fillStyle="#FFF6E8";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText("我",cx+65,cy+17.5);
+  ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText(nickTxt,cx+80,cy+17);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-  ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 连击 ×"+r.combo,cx+58,cy+38);
+  ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 连击 ×"+r.combo,cx+80,cy+38);
   ctx.textAlign="right"; ctx.font="900 11px "+FONT;
   ctx.fillStyle = rankMode() ? (pos?P.orange:"rgba(36,28,24,.35)") : "rgba(36,28,24,.35)";
-  ctx.fillText(rankMode() ? (pos?("全服第 "+pos):"尚未上榜") : "在线榜未开",cx+cw-60,cy+38);
+  ctx.fillText(rankMode() ? (pos?("全服第 "+pos):"打一局就上榜") : "在线榜未开",cx+cw-60,cy+38);
   ctx.restore();
 
   const bw=44,bh=25,bx=cx+cw-bw-10,by=cy+(chh-bh)/2;
@@ -4982,37 +4998,62 @@ function drawRankOnline(x,y,w,h,dt){
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
     ctx.fillText("先抢几条鱼再回来看看",x+w/2,y+h/2+14);
   }else{
-    const rows=Rank.list;
+    const rows=Rank.list, pad=10;
+    const isMine=function(p){ return !!(p && (p.me || (save.uid && p.id===save.uid))); };
+    const myRank=Rank.myRank||rankMyPos();
+    const showPinned=!rows.some(isMine) && myRank>0;
     const rowH=Math.min(54,Math.max(42,h/9));
-    const max=Math.min(rows.length,Math.floor((h-8)/rowH));
-    const pad=10;
-    for(let i=0;i<max;i++){
-      const p=rows[i], ry=y+4+i*rowH, mine=(p.id===save.uid);
+    const reserve=showPinned?(rowH+14):0;
+    const max=Math.min(rows.length,Math.max(1,Math.floor((h-26-reserve)/rowH)));
+
+    function rankRow(i,rankNo,name,star,combo,score,mine,ry){
       if(mine){
         ctx.beginPath(); rr(ctx,x+6,ry+2,w-12,rowH-4,12);
-        ctx.fillStyle="rgba(232,118,60,.14)"; ctx.fill();
+        ctx.fillStyle="rgba(232,118,60,.16)"; ctx.fill();
       }else if(i%2===0){
         ctx.beginPath(); rr(ctx,x+6,ry+2,w-12,rowH-4,12);
         ctx.fillStyle="rgba(36,28,24,.045)"; ctx.fill();
       }
-      const rankColor = i===0?"#C98A1E":(i===1?"#8C8C8C":(i===2?"#B4713A":"rgba(36,28,24,.42)"));
+      const rankColor = rankNo===1?"#C98A1E":(rankNo===2?"#8C8C8C":(rankNo===3?"#B4713A":"rgba(36,28,24,.42)"));
       ctx.textAlign="center"; ctx.textBaseline="middle";
-      ctx.font=(i<3?"900 ":"800 ")+(i<3?15:13)+"px "+FONT;
+      ctx.font=(rankNo<4?"900 ":"800 ")+(rankNo<4?15:13)+"px "+FONT;
       ctx.fillStyle=rankColor;
-      ctx.fillText(String(i+1),x+pad+14,ry+rowH/2);
+      ctx.fillText(String(rankNo),x+pad+14,ry+rowH/2);
 
       const nameX=x+pad+34;
       ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
-      ctx.fillText(p.n,nameX,ry+rowH/2-7);
-      ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-      ctx.fillText("★"+p.st+" · 连击 ×"+p.c, nameX, ry+rowH/2+9);
+      ctx.fillText(name,nameX,ry+rowH/2-7);
+      if(mine){
+        const nw=Math.min(ctx.measureText(name).width,w*.46);
+        ctx.beginPath(); rr(ctx,nameX+nw+6,ry+rowH/2-14,18,14,4);
+        ctx.fillStyle=P.orange; ctx.fill();
+        ctx.font="900 9px "+FONT; ctx.fillStyle="#FFF6E8";
+        ctx.textAlign="center"; ctx.fillText("我",nameX+nw+15,ry+rowH/2-6.5);
+      }
+      ctx.textAlign="left"; ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+      ctx.fillText("★"+star+" · 连击 ×"+combo,nameX,ry+rowH/2+9);
 
       ctx.textAlign="right"; ctx.font="900 13.5px "+FONT; ctx.fillStyle=P.orange;
-      ctx.fillText("鱼 "+p.s, x+w-pad-4, ry+rowH/2);
+      ctx.fillText("鱼 "+score,x+w-pad-4,ry+rowH/2);
     }
-    ctx.textAlign="center"; ctx.textBaseline="middle";
-    ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
-    ctx.fillText("按累计抓鱼排名 · 每局结束自动上传",x+w/2,y+h-10);
+
+    for(let i=0;i<max;i++){
+      const p=rows[i];
+      rankRow(i,i+1,p.n,p.st,p.c,p.s,isMine(p),y+4+i*rowH);
+    }
+    if(showPinned){
+      const ry=y+4+max*rowH+8, mr=Rank.mine||{}, rr2=saveRecText();
+      ctx.save(); ctx.strokeStyle="rgba(36,28,24,.14)"; ctx.lineWidth=1.5;
+      if(ctx.setLineDash) ctx.setLineDash([5,5]);
+      ctx.beginPath(); ctx.moveTo(x+18,ry); ctx.lineTo(x+w-18,ry); ctx.stroke();
+      if(ctx.setLineDash) ctx.setLineDash([]); ctx.restore();
+      rankRow(max+1,myRank,String(mr.n||save.nick||"抓鱼小猫"),
+        (+mr.st||rr2.starSum),(+mr.c||rr2.combo),(+mr.s||save.catches),true,ry+6);
+    }else{
+      ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
+      ctx.fillText("按累计抓鱼排名 · 每局结束自动上传",x+w/2,y+h-10);
+    }
   }
   ctx.restore();
 
@@ -5137,7 +5178,8 @@ function render(dt){
 /* ===================== 启动 ===================== */
 function boot(){
   loadSave();
-  rankInit();
+  rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
+  rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
   layout();
   if (PLATFORM === "web") webRelayout(true);
   Sfx.setMuted(!!save.muted);
