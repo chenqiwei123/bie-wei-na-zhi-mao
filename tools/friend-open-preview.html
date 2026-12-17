@@ -50,12 +50,24 @@
     var s = document.createElement('script');
     s.src = '../src/open-data/wechat.js';
     s.onload = function(){
-      cv.width = 390 * 2; cv.height = 500 * 2;
+      /* dpr=2 对照组：绘制坐标按 dpr 放大，CSS 仍显示 390x500，用于确认右侧信息不被裁 */
+      cv.width = 780; cv.height = 1000;
+      cv.style.width = '390px'; cv.style.height = '500px';
       msgCb({type:'show', key:'best', keys:['best','time','meta'], nick:'抓鱼小猫734',
         me:{ n:'抓鱼小猫734', st:20, sec:363, fish:57, done:8, a:'p0' },
         w:390, h:500, dpr:2});
     };
     document.body.appendChild(s);
+    setTimeout(function(){
+      var g = cv.getContext('2d');
+      var m = g.getTransform ? g.getTransform() : null;
+      var r = cv.getBoundingClientRect();
+      var d = document.createElement('div');
+      d.id = 'dbg';
+      d.textContent = 'CANVAS w=' + cv.width + ' h=' + cv.height + ' css=' + Math.round(r.width) + 'x' + Math.round(r.height)
+        + ' a=' + (m ? m.a : '?') + ' e=' + (m ? m.e : '?') + ' dpr=' + window.devicePixelRatio;
+      document.body.appendChild(d);
+    }, 1800);
   });
 })();
 </script>

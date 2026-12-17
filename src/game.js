@@ -4748,7 +4748,7 @@ const RANK_CFG = {
   base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
 };
 
-const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null, gap:0, lastRank:0, stale:false };
+const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null, gap:0, lastRank:0, stale:false, loadingAt:0 };
 
 function rankBase(){
   if(RANK_CFG.base) return RANK_CFG.base.replace(/\/+$/,"");
@@ -4903,16 +4903,19 @@ function rankAgo(ms){
 function rankFetch(force){
   const mode=rankMode();
   if(!mode) return;
-  if(Rank.state==="loading") return;
+  /* 只有"真的还在请求中"才跳过；超过 15 秒没结果就当卡死了，允许重发 */
+  if(Rank.state==="loading" && Date.now()-(Rank.loadingAt||0)<15000) return;
   if(!force && Rank.list.length && Date.now()-(Rank.at||0)<30000) return;
   rankFetchGo(mode,0);
 }
 
 /* 6 秒超时 + 失败自动重试一次：云函数冷启动慢的时候不再干等 */
 function rankFetchGo(mode,attempt){
-  Rank.state="loading"; Rank.err="";
+  Rank.state="loading"; Rank.err=""; Rank.loadingAt=Date.now();
   let closed=false;
-  const timer=setTimeout(function(){ if(closed) return; closed=true; fail(new Error("请求超时")); },6000);
+  /* 注意：这里不能再先置 closed 再调 fail —— fail 开头的 if(closed) return 会把超时吞掉，
+     状态就永远停在 loading（切到全服榜一直转圈就是这个原因） */
+  const timer=setTimeout(function(){ if(closed) return; fail(new Error("请求超时")); },6000);
 
   function ok(list,rank,mine,gap){
     if(closed) return; closed=true; clearTimeout(timer);
@@ -5043,7 +5046,7 @@ function rankUpName(){
   return "";
 }
 
-let rankSent=false, rankEmpty=0, rankT=0;
+let rankSent=false, rankEmpty=0, rankT=0, rankSentW=0, rankSentH=0, rankSentDpr=0, rankSentSig="", rankSentAt=0;
 
 /* ===================== 自定义头像 ===================== */
 /* 微信端：相册/拍照 → 缩到 160×160 → 存本机（下次启动还在）→ 传云存储换 fileID 上榜。
@@ -5363,7 +5366,7 @@ function drawProfile(dt){
   ctx.font="900 "+Math.min(20,Math.round(cw*.055))+"px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText("让好友认出你",cx+cw/2,cy+30);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-  ctx.fillText("直接用微信头像和昵称，好友一眼认出",cx+cw/2,cy+50);
+  ctx.fillText("挑一张头像、起个名字，好友一眼认出你",cx+cw/2,cy+50);
 
   /* 大头像 */
   const s=82, ax=cx+cw/2-s/2, ay=cy+62;
@@ -5376,32 +5379,21 @@ function drawProfile(dt){
   ctx.beginPath(); ctx.arc(ax+s-8,ay+s-9,5,0,TAU);
   ctx.fillStyle="#FFF6E8"; ctx.fill();
   ctx.restore();
-  HITS.push({x:ax-6,y:ay-6,w:s+12,h:s+12,fn:function(){ Sfx.step(); useWechatProfile(); }});
+  HITS.push({x:ax-6,y:ay-6,w:s+12,h:s+12,fn:function(){ Sfx.step(); pickAvatar(); }});
 
-  /* 一键用微信头像和昵称（微信端这里会盖一枚原生授权按钮，点了才弹授权） */
-  const CAN_WX_UI = IS_WECHAT || !!(HOST.api&&typeof HOST.api.createUserInfoButton==="function");
+  /* 微信自 2022-10 起对小游戏只返回匿名头像（主域 createUserInfoButton、
+     开放数据域 getUserInfo 都一样），拿不到真实微信头像。所以这里直接走相册：
+     点一下立刻弹出选图，用户在自己的相册里挑微信头像即可，不再空等 3 秒多。 */
   const bw=Math.min(cw-88,236), bh=38, bx=cx+(cw-bw)/2, by=ay+s+16;
-  if(CAN_WX_UI){
-    uiBtn("用微信头像和昵称",bx,by,bw,bh,function(){
-      Sfx.step();
-      /* 原生按钮没创建出来（模拟器/旧基础库）时，直接退到相册 */
-      if(!profBtn) pickAvatar();
-    },true);
-    placeProfBtn(bx,by,bw,bh);
-  }else{
-    uiBtn("从相册选头像",bx,by,bw,bh,function(){ Sfx.step(); pickAvatar(); },true);
-  }
+  uiBtn("选一张头像",bx,by,bw,bh,function(){ Sfx.step(); pickAvatar(); },true);
 
-  /* 次选：相册自己挑一张 */
-  if(CAN_WX_UI){
-    ctx.textAlign="center"; ctx.textBaseline="middle";
-    ctx.font="800 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.52)";
-    ctx.fillText("或从相册选一张",cx+cw/2,by+bh+18);
-    HITS.push({x:cx+40,y:by+bh+6,w:cw-80,h:24,fn:function(){ Sfx.step(); pickAvatar(); }});
-  }
+  /* 提示：建议直接用微信头像 */
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="800 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.52)";
+  ctx.fillText("建议直接用你的微信头像，好友一眼认出",cx+cw/2,by+bh+16);
 
   /* 昵称 */
-  const ny=by+bh+(CAN_WX_UI?42:30);
+  const ny=by+bh+40;
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
@@ -5476,10 +5468,55 @@ function takeWechatAvatar(url){
     fail:function(){ toast("头像没取到，点相册自己选一张"); } });
 }
 
+/* 小游戏主域拿不到真实微信头像（createUserInfoButton 只给匿名数据），
+   但开放数据域还能读到：让它把头像画到共享画布左上角 + 右下角点一颗品红标记，
+   主域按标记判断画好了，再把这 96×96 抓成图片落地、上云。 */
+let avGrabBusy=false;
+function grabWechatAvatar(){
+  const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
+  if(!odc||!WX.createCanvas||!WX.canvasToTempFilePath){ pickAvatar(); return; }
+  if(avGrabBusy) return;
+  avGrabBusy=true;
+  const S=96, PIECE=90;              /* 抓 90×90，避开右下角标记点 */
+  odc.postMessage({ type:"selfavatar", size:S });
+  let tries=0;
+  const retry=function(){
+    if(tries>=10){ avGrabBusy=false; toast("微信头像没取到，从相册选一张",3); pickAvatar(); return; }
+    setTimeout(check,300);
+  };
+  const check=function(){
+    tries++;
+    let ok=false, canvas=null;
+    try{
+      const c=WX.createCanvas(); c.width=S; c.height=S;
+      const g=c.getContext("2d");
+      g.clearRect(0,0,S,S);
+      /* 共享画布是按 dpr 放大的，取左上角 96×96 逻辑像素那一块 */
+      g.drawImage(odc.canvas,0,0,Math.round(S*DPR),Math.round(S*DPR),0,0,S,S);
+      const px=g.getImageData(S-1,S-1,1,1).data;
+      ok=!!(px && px[0]>150 && px[2]>150 && px[1]<140 && px[3]>150);
+      canvas=c;
+    }catch(e){ ok=false; }
+    if(!ok){ retry(); return; }
+    try{
+      WX.canvasToTempFilePath({ canvas:canvas, x:0, y:0, width:PIECE, height:PIECE,
+        destWidth:160, destHeight:160, fileType:"png",
+        success:function(r){
+          const p=r&&r.tempFilePath;
+          if(!p){ retry(); return; }
+          avGrabBusy=false; Sfx.coin();
+          applyAvatar(p);
+          toast("已换上微信头像");
+          rankSent=false;                /* 下一帧重画榜单，把角落里的头像盖掉 */
+        },
+        fail:function(){ retry(); } });
+    }catch(e){ retry(); }
+  };
+  setTimeout(check,350);
+}
+
 function useWechatProfile(){
-  if(!IS_WECHAT){ pickAvatar(); return; }
-  /* 面板上的原生按钮负责弹授权；点到头像圆时也走同一条提示 */
-  if(profBtn){ toast("点下面那颗「用微信头像和昵称」"); return; }
+  /* 平台不再提供真实微信头像，统一走相册选图 */
   pickAvatar();
 }
 
@@ -5593,9 +5630,11 @@ function drawRankOnline(x,y,w,h,dt){
     ctx.fillText(IS_WECHAT?"微信端已接云开发，重进一次游戏试试":"开通后能看到所有玩家的抓鱼成绩",x+w/2,y+h/2+2);
     ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
     ctx.fillText(IS_WECHAT?"仍在失败请检查云函数 rank 是否部署":"开发者：填游戏里 RANK_CFG 的 AppID / AppKey",x+w/2,y+h/2+30);
-  }else if(Rank.state==="loading"){
+  }else if(Rank.state==="loading" && !Rank.list.length){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-    ctx.fillText("正在拉取全服成绩…",x+w/2,y+h/2);
+    ctx.fillText("正在拉取全服成绩…",x+w/2,y+h/2-10);
+    ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.28)";
+    ctx.fillText("网络慢的话最多等 6 秒，会自动重试一次",x+w/2,y+h/2+12);
   }else if(Rank.state==="err"){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
     ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-14);
@@ -5712,16 +5751,22 @@ function drawRankFriends(x,y,w,h,dt){
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
   const sc=odc?odc.canvas:null;
   const ready=!!(sc&&sc.width);
+  rankEmpty+=dt;
 
   if(odc){
     const rr3=saveRecText();
     const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),
       me:{ n:String(save.nick||"我"), st:rr3.starSum, sec:rr3.timeSum, fish:rr3.catches, done:rr3.done, a:(presetId(save.avatar)>=0?save.avatar:"") },
       w:w,h:h,dpr:DPR};
-    if(!rankSent){ odc.postMessage(msg); rankSent=true; rankEmpty=0; }
-    else if(!ready){
-      rankEmpty+=dt;
-      if(rankEmpty>0.4){ odc.postMessage(msg); rankEmpty=0; }
+    /* 关键：面板尺寸/缩放进阶一变就重发。以前只在 rankSent 为 false 时发过一次，
+       开放数据域还按旧尺寸排版，主域又把画布缩放铺满，结果行被放大、右侧信息被切掉 */
+    const sizeChanged=Math.abs(rankSentW-w)>0.5||Math.abs(rankSentH-h)>0.5||rankSentDpr!==DPR;
+    const sig=[String(save.nick||""),rr3.starSum,rr3.timeSum,rr3.catches,rr3.done,String(save.avatar||"")].join("|");
+    const canSend=Date.now()-(rankSentAt||0)>320;
+    if(canSend && (!rankSent || sizeChanged || sig!==rankSentSig || (!ready && rankEmpty>0.35))){
+      odc.postMessage(msg);
+      rankSent=true; rankSentW=w; rankSentH=h; rankSentDpr=DPR;
+      rankSentSig=sig; rankSentAt=Date.now(); rankEmpty=0;
     }
   }
 

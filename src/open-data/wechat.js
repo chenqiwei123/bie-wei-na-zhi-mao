@@ -19,7 +19,9 @@ let own = null          // 自己的行
 let avatars = {}        // avatarUrl -> Image | 'loading'
 
 wx.onMessage(function (msg) {
-  if (!msg || msg.type !== 'show') return
+  if (!msg) return
+  if (msg.type === 'selfavatar') { grabSelfAvatar(msg.size || 96); return }
+  if (msg.type !== 'show') return
   view.w = msg.w || 300
   view.h = msg.h || 420
   view.dpr = msg.dpr || 1
@@ -162,9 +164,12 @@ function draw() {
   }
 
   const footer = 26
-  const rowH = Math.min(58, Math.max(44, (h - footer - 8) / 8))
   const pad = 12
-  const max = Math.min(list.length, Math.floor((h - footer - 8) / rowH))
+  /* 固定行高：以前 rowH 跟着面板高度走，好友少的时候一行会撑成一整块，
+     看着"列表很大"还只有一条信息。现在行高跟着字号走，一屏能看 9~12 行。 */
+  const rowH = 52
+  const rightW = 76
+  const max = Math.max(1, Math.min(list.length, Math.floor((h - footer - 8) / rowH)))
   let selfIdx = -1
 
   for (let i = 0; i < max; i++) {
@@ -183,32 +188,40 @@ function draw() {
     // 名次（第一名加金冠）
     const rankColor = i === 0 ? GOLD : (i === 1 ? '#8C8C8C' : (i === 2 ? '#B4713A' : 'rgba(36,28,24,.42)'))
     const rankX = pad + 10
-    if (i === 0) drawCrown(rankX, y + 9)
-    drawText(String(i + 1), rankX, y + rowH / 2 + (i === 0 ? 5 : 0), i < 3 ? 16 : 13.5, rankColor, 'center', '900')
+    if (i === 0) drawCrown(rankX, y + 10)
+    drawText(String(i + 1), rankX, y + rowH / 2 + (i === 0 ? 4 : 0), i < 3 ? 15 : 13, rankColor, 'center', '900')
 
     // 头像
-    const as = Math.min(38, rowH - 14)
-    const ax = pad + 26, ay = y + (rowH - as) / 2
+    const as = Math.min(34, rowH - 16)
+    const ax = pad + 24, ay = y + (rowH - as) / 2
     drawAvatar(p, ax, ay, as)
 
     // 昵称 + 第二行
-    const nameX = ax + as + 9
-    const clipW = w - nameX - 68 - (p.self ? 30 : 0)
+    const nameX = ax + as + 8
+    const badgeW = p.self ? 24 : 0
+    const clipW = Math.max(24, w - nameX - rightW - badgeW - pad)
     ctx.save(); ctx.beginPath(); ctx.rect(nameX, y, clipW, rowH); ctx.clip()
-    drawText(p.name, nameX, y + rowH / 2 - 8, 13, INK, 'left', '900')
+    drawText(p.name, nameX, y + rowH / 2 - 7, 12.5, INK, 'left', '900')
     drawText((p.done ? p.done + '关 · ' : '') + '用时 ' + fmt(p.sec),
-      nameX, y + rowH / 2 + 8, 10.5, 'rgba(36,28,24,.48)', 'left', '700')
+      nameX, y + rowH / 2 + 8, 10, 'rgba(36,28,24,.48)', 'left', '700')
     ctx.restore()
 
     if (p.self) {
-      const bw = 26, bh = 15, bx = nameX + Math.min(clipW, measure(p.name, 13, '900')) + 5
-      ctx.beginPath(); roundRect(ctx, bx, y + rowH / 2 - 15, bw, bh, 5)
-      ctx.fillStyle = ORANGE; ctx.fill()
-      drawText('我', bx + bw / 2, y + rowH / 2 - 7, 9.5, '#FFF6E8', 'center', '900')
+      const nw = Math.min(clipW, measure(p.name, 12.5, '900'))
+      const bw = 24, bh = 14, bx = nameX + nw + 5
+      if (bx + bw <= w - rightW - pad) {
+        ctx.beginPath(); roundRect(ctx, bx, y + rowH / 2 - 14, bw, bh, 5)
+        ctx.fillStyle = ORANGE; ctx.fill()
+        drawText('我', bx + bw / 2, y + rowH / 2 - 7, 9, '#FFF6E8', 'center', '900')
+      }
     }
 
-    drawText('★' + p.star, w - pad - 4, y + rowH / 2 - 8, 14, GOLD, 'right', '900')
-    drawText('鱼 ' + (p.fish || 0), w - pad - 4, y + rowH / 2 + 8, 10.5, 'rgba(36,28,24,.42)', 'right', '700')
+    /* 右侧两列不用 textAlign:'right'，自己量宽左对齐：某些基础库版本下
+       'right' 不生效会把 ★ / 鱼 直接画到画布外，右侧信息就"消失"了。 */
+    const starTxt = '★' + p.star
+    drawText(starTxt, w - pad - 2 - measure(starTxt, 13.5, '900'), y + rowH / 2 - 7, 13.5, GOLD, 'left', '900')
+    const fishTxt = '鱼 ' + (p.fish || 0)
+    drawText(fishTxt, w - pad - 2 - measure(fishTxt, 9.5, '700'), y + rowH / 2 + 8, 9.5, 'rgba(36,28,24,.42)', 'left', '700')
   }
 
   // 底部：把自己和上一名的差距写在明面上，制造"再打一关就能反超"的冲动
@@ -307,6 +320,39 @@ function drawAvatar(p, x, y, s) {
   ctx.lineWidth = p.self ? 2.4 : 1.6
   ctx.strokeStyle = p.self ? ORANGE : 'rgba(36,28,24,.22)'
   ctx.stroke()
+}
+
+/* 主域拿不到真实微信头像（小游戏 createUserInfoButton 只返回匿名数据），
+   但开放数据域里 wx.getUserInfo 还能拿到：取到后把头像画到画布左上角，
+   并在右下角点一颗品红标记点，主域按标记判断"画好了"，再抓图落地。 */
+function grabSelfAvatar(size) {
+  if (typeof wx.getUserInfo !== 'function') return
+  wx.getUserInfo({
+    openIdList: ['selfOpenId'],
+    lang: 'zh_CN',
+    success: function (res) {
+      const list = (res && res.data) || []
+      let u = null
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].avatarUrl) { u = list[i]; break }
+      }
+      if (!u) return
+      const img = wx.createImage()
+      img.onload = function () {
+        try {
+          ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0)
+          ctx.clearRect(0, 0, size, size)
+          const iw = img.width || size, ih = img.height || size
+          const s = Math.min(iw, ih)
+          ctx.drawImage(img, (iw - s) / 2, (ih - s) / 2, s, s, 0, 0, size, size)
+          ctx.fillStyle = '#FF00FF'
+          ctx.fillRect(size - 4, size - 4, 4, 4)
+        } catch (e) {}
+      }
+      img.src = u.avatarUrl
+    },
+    fail: function () {}
+  })
 }
 
 function getAvatar(url) {
