@@ -198,6 +198,7 @@ try{
       if (sc){
         if (sc === "rank"){
           if (q.get("rankmock")) RANK_CFG.base = q.get("rankmock");
+          if (q.get("ranthttp")) RANK_CFG.http.base = q.get("ranthttp");
           save.nick = q.get("nick") || save.nick || "抓鱼小猫";
           save.uid = q.get("uid") || "u_test";
           save.catches = +(q.get("catches") || 37);

@@ -1176,7 +1176,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.6.8","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.6.9","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -4712,7 +4712,10 @@ function goHome(){
 const RANK_CFG = {
   /* 微信云开发：环境 ID 与云函数名（已部署，改环境才需要动） */
   env: "cloud1-d7g53fxcufce26bb6", fn: "rank",
-  /* 网页端 LeanCloud：空着 = 未开启 */
+  /* 抖音 / 支付宝 / 网页：自建 HTTP 榜（server/rank-api.mjs），填了 base 才开启；
+     两端都要在各自后台把 base 的域名加进 request 白名单（必须 https）。 */
+  http: { base: "", key: "" },
+  /* 网页端 LeanCloud：空着 = 未开启（有 http 榜时优先用 http） */
   appId: "", appKey: "", cls: "Score",
   limit: 50,
   base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
@@ -4727,6 +4730,12 @@ function rankBase(){
 }
 function rankOn(){ return !!rankBase(); }
 
+/* 自建 HTTP 榜（抖音 / 支付宝 / 网页） */
+function rankHttpBase(){
+  const b=String((RANK_CFG.http&&RANK_CFG.http.base)||"").trim().replace(/\/+$/,"");
+  return b;
+}
+
 /* 微信端云开发（小游戏内置 wx.cloud，基础库 2.2.3+） */
 function rankCloud(){
   if(!IS_WECHAT) return null;
@@ -4735,9 +4744,11 @@ function rankCloud(){
 }
 function rankMode(){
   if(rankCloud() && RANK_CFG.env) return "cloud";
+  if(rankHttpBase()) return "http";
   if(rankOn()) return "lean";
   return "";
 }
+function rankModeOn(){ return !!rankMode(); }
 let cloudReady=false;
 function cloudCall(data,cb){
   const c=rankCloud();
@@ -4823,6 +4834,16 @@ function rankNorm(d){
   return out;
 }
 
+/* 云端 / 自建榜返回的行结构统一成 {id,n,s,st,f,c,t,me} */
+function rankMapRows(list){
+  return (list||[]).slice(0,RANK_CFG.limit).map(function(p){
+    const id=String(p.id||p.uid||"");
+    return { id:id, n:String(p.n||p.name||"神秘玩家").slice(0,10),
+             s:+p.s||0, st:+p.st||0, f:+p.f||0, c:+p.c||0, t:+p.t||0,
+             me:!!p.me || (!!save.uid && id===save.uid) };
+  });
+}
+
 function rankFetch(force){
   const mode=rankMode();
   if(!mode) return;
@@ -4835,16 +4856,24 @@ function rankFetch(force){
       if(err||!res||!res.ok){
         Rank.state="err"; Rank.err=String((err&&err.message)||(res&&res.msg)||"云函数返回异常"); return;
       }
-      const raw=(res.list||[]).slice(0,RANK_CFG.limit);
-      Rank.list=raw.map(function(p){
-        return { id:String(p.id||p.uid||""), n:String(p.n||p.name||"神秘玩家").slice(0,10),
-                 s:+p.s||0, st:+p.st||0, f:+p.f||0, c:+p.c||0, t:+p.t||0,
-                 me:!!p.me || (!!save.uid && String(p.id||p.uid||"")===save.uid) };
-      });
+      Rank.list=rankMapRows(res.list);
       Rank.myRank=+res.rank||0;
       Rank.mine=res.mine||null;
       Rank.state="ok"; Rank.at=now;
     });
+    return;
+  }
+  if(mode==="http"){
+    netReq({ url:rankHttpBase()+"/rank?limit="+RANK_CFG.limit+"&uid="+encodeURIComponent(save.uid||"") },
+      function(err,data){
+        if(err||!data||!data.ok){
+          Rank.state="err"; Rank.err=String((err&&err.message)||(data&&data.msg)||"榜单服务返回异常"); return;
+        }
+        Rank.list=rankMapRows(data.list);
+        Rank.myRank=+data.rank||0;
+        Rank.mine=data.mine||null;
+        Rank.state="ok"; Rank.at=now;
+      });
     return;
   }
   netReq({ url:rankBase()+"/classes/"+RANK_CFG.cls+"?order=-score&limit="+RANK_CFG.limit+
@@ -4864,6 +4893,17 @@ function rankSubmit(force){
   if(mode==="cloud"){
     cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
         score:s, star:r.starSum, fish:r.catches, combo:r.combo },
+      function(err,res){
+        if(!err && res && res.ok){ save.ranked=s; persist(); }
+      });
+    return;
+  }
+  if(mode==="http"){
+    const headers={"Content-Type":"application/json"};
+    if(RANK_CFG.http&&RANK_CFG.http.key) headers["x-rank-key"]=RANK_CFG.http.key;
+    netReq({ url:rankHttpBase()+"/rank", method:"POST", headers:headers,
+        body:{ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
+               star:r.starSum, fish:r.catches, combo:r.combo } },
       function(err,res){
         if(!err && res && res.ok){ save.ranked=s; persist(); }
       });
@@ -4990,7 +5030,7 @@ function drawRankOnline(x,y,w,h,dt){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
     ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-14);
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
-    ctx.fillText("点这里重试",x+w/2,y+h/2+12);
+    ctx.fillText(rankMode()==="http"?"点这里重试 · 检查榜单域名是否已加白名单":"点这里重试",x+w/2,y+h/2+12);
     HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); rankFetch(true); }});
   }else if(!Rank.list.length){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
