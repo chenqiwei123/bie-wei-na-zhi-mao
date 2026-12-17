@@ -74,7 +74,16 @@ try{
     createWebAudioContext:function(){
       var AC = window.AudioContext || window.webkitAudioContext; return AC ? new AC() : null;
     },
-    shareAppMessage:function(){}, onShareAppMessage:function(){}, showShareMenu:function(){}, setInnerAudioOption:function(){}
+    shareAppMessage:function(){}, onShareAppMessage:function(){}, showShareMenu:function(){}, setInnerAudioOption:function(){},
+    /* 模拟微信原生授权按钮：只在预览里占位，点击由预览页自己演示降级 */
+    createUserInfoButton:function(o){
+      var el=document.createElement("button");
+      el.type="button"; el.textContent="用微信头像和昵称";
+      el.style.cssText="position:fixed;left:"+o.style.left+"px;top:"+o.style.top+"px;width:"+o.style.width+"px;height:"+o.style.height+"px;border:0;border-radius:"+(o.style.borderRadius||10)+"px;background:#E8763C;color:#FFF6E8;font:900 15px "+'"PingFang SC",sans-serif'+" ;display:none;";
+      document.body.appendChild(el);
+      window.__wxBtnEl=el;
+      return { onTap:function(cb){ el._cb=cb; }, destroy:function(){ try{ el.remove(); }catch(e){} window.__wxBtnEl=null; } };
+    }
   };
   window.addEventListener("load", function(){ if(window.__webRelayout) window.__webRelayout(); });
   setTimeout(function(){ if(window.__webRelayout) window.__webRelayout(); }, 60);
