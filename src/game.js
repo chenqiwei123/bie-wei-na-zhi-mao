@@ -922,13 +922,17 @@ function drawBonePile(){
   ctx.font="900 "+clamp(11*cs,9,14)+"px "+FONT;
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.lineWidth=4; ctx.strokeStyle="rgba(255,251,242,.55)"; ctx.lineJoin="round";
-  ctx.strokeText("猫吃了 "+n+" 条",bx,by-26*cs);
+  ctx.strokeText("被猫抢走 "+n+" 条",bx,by-26*cs);
   ctx.fillStyle=n>=4?P.red:"rgba(36,28,24,.62)";
-  ctx.fillText("猫吃了 "+n+" 条",bx,by-26*cs);
+  ctx.fillText("被猫抢走 "+n+" 条",bx,by-26*cs);
+  /* 鱼骨图标在低分辨率下叠在一起像乱码，换成清清楚楚的红点计数 */
   const show=Math.min(n,6);
-  for(let i=0;i<show;i++){
-    const row=Math.floor(i/3), col=i%3;
-    drawBoneIcon(bx+(col-1)*13*cs-row*4*cs, by+row*7*cs, 9*cs, -.14+col*.1, "rgba(36,28,24,.6)");
+  if(show>0){
+    const gap=11*cs, startX=bx-(show-1)*gap/2;
+    for(let i=0;i<show;i++){
+      ctx.beginPath(); ctx.arc(startX+i*gap, by+9*cs, 3.4*cs, 0, TAU);
+      ctx.fillStyle="rgba(192,80,60,.55)"; ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -2844,6 +2848,9 @@ function catchFish(f,crit){
   save.totalHits=(save.totalHits||0)+1;
   save.catches=(save.catches||0)+1;
   if(Game.combo>(save.bestCombo||0)) save.bestCombo=Game.combo;
+  /* 连击里程碑当场给骨头：让"再抢一条"立刻有回报，而不是等到结算才知道 */
+  const mile={5:5,10:8,15:12,20:20,30:30}[Game.combo]||0;
+  if(mile>0){ save.bones+=mile; toast("连击 ×"+Game.combo+" · 鱼骨 +"+mile); Sfx.coin(); }
   Game.shake=Math.min(Game.shake+(crit?.55:.10),.7);
   /* 猫先冲过去，爪子碰到鱼的瞬间才出火花和音效，动作和反馈才对得上 */
   const pn=startPounce(f);
@@ -2993,6 +3000,9 @@ function finishPerform(){
   const first=prev===0;
   let gain=10+stars*10;
   if(first) gain+=20;                          /* 首通奖励：让「再打一关」立刻有回报 */
+  /* 连击也换鱼骨：每一次精准抢鱼都变成购买力，技巧强的人解锁动作更快 */
+  const comboBonus=clamp(Math.floor((Game.maxCombo||0)/2)*3,0,30);
+  gain+=comboBonus;
   let gift=false;
   if(lv%3===0&&!(save.chapterGift&&save.chapterGift[lv])){
     save.chapterGift=save.chapterGift||{};
@@ -3008,7 +3018,7 @@ function finishPerform(){
   if(!save.times[lv]||sec<save.times[lv]) save.times[lv]=sec;
   save.maxLevel=Math.max(save.maxLevel||1,lv+1);
   persist();
-  Game.resStars=stars; Game.resGain=gain; Game.resFirst=first; Game.resGift=gift;
+  Game.resStars=stars; Game.resGain=gain; Game.resFirst=first; Game.resGift=gift; Game.resCombo=comboBonus;
   uploadScore();
   rankSubmit();
   Native.gcSubmit(save.catches||0);
@@ -3421,13 +3431,33 @@ function drawHome(dt){
   const r=saveRecText();
   const bw=UI.btnW, bh=clamp(H*(port?.058:.062),42,56), gap=port?12:16;
   let by=H*(port?.256:.30);
-  uiBtn("开始抢鱼",cx-bw/2,by,bw,bh,function(){ Sfx.step(); openMap(); },true);
+  const canGo = r.done>0 && r.done<LEVEL_N;
+  const allDone = r.done>=LEVEL_N;
+  const nextLv = clamp((r.done||0)+1,1,LEVEL_N);
+  uiBtn(allDone?"选关重打":(canGo?("继续第 "+nextLv+" 关"):"开始抢鱼"),cx-bw/2,by,bw,bh,function(){
+    Sfx.step();
+    /* 点一下就直接进关，不再先跳到路线图里多点一次；12 关全通后回路线图挑关刷星 */
+    if(allDone){ openMap(); return; }
+    if(save.tut){ startLevel(canGo?nextLv:1); }
+    else { startTut(); }
+  },true);
+  /* 主按钮下面直接报进度：什么时候该继续、还差多少星，一眼看到 */
+  if(canGo||r.done>0){
+    ctx.save();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="800 "+Math.round(clamp(W*.030,10,12))+"px "+FONT;
+    ctx.fillStyle="rgba(201,123,46,.95)";
+    ctx.fillText("已通 "+r.done+"/"+LEVEL_N+" 关 · ★"+r.starSum,cx,by+bh+13);
+    ctx.restore();
+    by+=16;
+  }
   by+=bh+gap;
   uiBtn("好友排行榜",cx-bw/2,by,bw,bh*.86,function(){ Sfx.step(); openRank(); },false);
   by+=bh*.86+gap;
-  const hw=(bw-12)/2;
+  const hw=(bw-22)/3;
   uiBtn("猫咪动作",cx-bw/2,by,hw,bh*.78,function(){ Sfx.step(); openShop(); },false);
-  uiBtn("怎么玩",cx-bw/2+hw+12,by,hw,bh*.78,function(){ Sfx.step(); Scene="how"; },false);
+  uiBtn("关卡路线",cx-bw/2+hw+11,by,hw,bh*.78,function(){ Sfx.step(); openMap(); },false);
+  uiBtn("怎么玩",cx-bw/2+(hw+11)*2,by,hw,bh*.78,function(){ Sfx.step(); Scene="how"; },false);
   by+=bh*.78;
 
   /* 按钮和猫之间原来是空的，换成一张提示条：告诉人"点猫"这个彩蛋 */
@@ -3459,7 +3489,14 @@ function drawHome(dt){
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="700 "+Math.round(Math.min(W*.032,12))+"px "+FONT;
   ctx.fillStyle="rgba(255,251,242,.88)";
-  ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-44);
+  /* 统计行压在鱼身上看不清，垫一层暗底 */
+  ctx.save();
+  ctx.beginPath(); rr(ctx,cx-bw/2,H-64,bw,44,14);
+  ctx.fillStyle="rgba(14,32,30,.34)"; ctx.fill();
+  ctx.font="800 "+Math.round(clamp(W*.031,10.5,13))+"px "+FONT;
+  ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillStyle="rgba(255,251,242,.95)";
+  ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-42);
+  ctx.restore();
   ctx.fillStyle="rgba(247,235,214,.62)";
   ctx.fillText("单指 · 时机 · 断网可玩",cx,H-23);
   ctx.restore();
@@ -3821,13 +3858,11 @@ function drawHomeFish(){
 
 /* ===================== 玩法说明 ===================== */
 const HOW_RULES=[
-  "水里的鱼点不得，只会把它吓跑（游得更快）。",
-  "等鱼跃出水面：鱼身上有绿环，环缩完就落回水里。",
-  "被猫锁定的鱼身上有虚线连到爪影，线头碰到鱼＝被吃掉，连击清零。",
-  "猫爪快碰到的最后 0.15 秒点中＝拔河，再点一下挣脱，加 2 连击。",
-  "抢够本关目标条数就过关；猫每抢走一条，倒计时立刻少几秒，越往后扣得越狠。",
-  "第 7 关起两条鱼会前后脚出水，间隔 0.2–0.6 秒，先抢先出来的那条。",
-  "倒计时归零就结算：够目标过关，不够算输。失败后能再续 15 秒（有广告的端看一次广告），整局一次。"
+  "点跃出水面的鱼。鱼身上有绿环，环缩完它就落回水里。",
+  "猫会伸爪抢鱼：爪影上连着虚线的鱼就要被抢，抓住时机点它。",
+  "爪快落下的瞬间点中＝拔河，再点一下把鱼抢回来，连击 +2。",
+  "抢够目标条数过关。猫抢走一条，倒计时就少几秒，越往后扣得越狠。",
+  "时间到还差几条就输了，可看一次视频补 15 秒，每关一次。"
 ];
 function wrapText(text,maxW,font){
   ctx.save(); ctx.font=font;
@@ -3911,10 +3946,10 @@ function drawMap(){
   ctx.font="700 11.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
   const r=saveRecText();
   const nlv=clamp(save.maxLevel||1,1,LEVEL_N);
-  ctx.fillText("通关 "+r.done+"/"+LEVEL_N+"  ★"+r.starSum+"   ·   下一站 第"+nlv+"关 "+levelMeta(nlv).name,x+18,y+50);
+  ctx.fillText("通关 "+r.done+"/"+LEVEL_N+"  ★"+r.starSum+"   ·   点亮的关卡都能重打",x+18,y+50);
   ctx.restore();
 
-  const bx=x+18, by=y+64, bw=w-36, bh=ph;
+  const bx=x+18, by=y+64, bw=w-36, bh=ph*0.92;
   const kx=bw/300, ky=bh/400;
 
   // 路线
@@ -3980,6 +4015,9 @@ function drawMap(){
       HITS.push({x:nx-rad,y:ny-rad,w:rad*2,h:rad*2,fn:function(){ toast("先打过前一关"); }});
     }
   }
+  /* 路线图不只是一张图：左下角直接给"开始下一关"，不用再回首页 */
+  const mapNext=clamp(save.maxLevel||1,1,LEVEL_N);
+  uiBtn("开始第 "+mapNext+" 关",x+18,y+h-56,w-124,40,function(){ Sfx.step(); startLevel(mapNext); },true);
   uiBtn("返回",x+w-92,y+h-56,72,40,function(){ Sfx.step(); Scene="home"; },false);
 }
 
@@ -4613,7 +4651,7 @@ function drawClear(){
   ctx.fillStyle=P.ink; ctx.font="900 21px "+FONT;
   ctx.fillText("第 "+lv+" 关 · "+meta.name,cx,y+92);
   ctx.font="800 12px "+FONT; ctx.fillStyle="#C97B2E";
-  ctx.fillText(st===3?"猫彻底崩了":(st===2?"猫有点上头":"猫勉强认了"),cx,y+114);
+  ctx.fillText(st===3?"猫一条都没抢到":(st===2?"差一点就三星":(st===1?"过是过了，有点险":"过关")),cx,y+114);
   ctx.font="600 12px "+FONT; ctx.fillStyle="rgba(36,28,24,.60)";
   ctx.fillText("抢到 "+Game.caught+"/"+(Game.target||6)+" 条 · 猫抢走 "+Game.catBones+" 条 · 挣脱 "+Game.crit+" 次",cx,y+136);
 
@@ -4623,9 +4661,9 @@ function drawClear(){
   ctx.setLineDash([]);
 
   const rec=saveRecText();
-  const rewardLabel="本关奖励"+(Game.resFirst?"·首通":"")+(Game.resGift?"·宝箱":"");
+  const rewardLabel="本关奖励"+(Game.resFirst?"·首通":"")+(Game.resGift?"·宝箱":"")+(Game.resCombo?"·连击":"");
   const rows=[
-    [rewardLabel,"+鱼骨 "+(Game.resGain||(10+st*10))],
+    [rewardLabel,"+鱼骨 "+(Game.resGain||(10+st*10))+(Game.resCombo?"（含连击 "+Game.resCombo+"）":"")],
     ["本关最高连击","×"+Game.maxCombo],
     ["通关进度",rec.done+"/"+LEVEL_N+"  ★"+rec.starSum],
     ["累计抢鱼",rec.catches+" 条"]
@@ -4644,7 +4682,7 @@ function drawClear(){
     ctx.textAlign="center"; ctx.fillText(tip,cx,y+258);
   }else{
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(62,156,127,.95)";
-    ctx.textAlign="center"; ctx.fillText("三星到手 · 猫的一条鱼都没吃到",cx,y+258);
+    ctx.textAlign="center"; ctx.fillText("三星到手 · 这关完胜，直接去下一关",cx,y+258);
   }
 
   /* 下一关预告：给「再来一关」一个具体理由 */
@@ -4656,8 +4694,8 @@ function drawClear(){
   if(nextMeta){
     ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
     ctx.fillText("下一关 · 第 "+(lv+1)+" 关 · "+chapterOf(lv+1).name,cx,py2+13);
-    ctx.font="900 14px "+FONT; ctx.fillStyle=P.ink;
-    ctx.fillText(nextMeta.name+"   "+nextMeta.tag,cx,py2+32);
+    ctx.font="900 13.5px "+FONT; ctx.fillStyle=P.ink;
+    ctx.fillText(nextMeta.tag,cx,py2+32);
   }else{
     ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
     ctx.fillText("12 关全部通关",cx,py2+13);
@@ -4667,7 +4705,7 @@ function drawClear(){
   ctx.restore();
 
   const bw=w-56, bw3=(bw-16)/3;
-  uiBtn(nextMeta?("第 "+(lv+1)+" 关 · "+nextMeta.name):"回到路线",x+28,y+h-110,bw,46,function(){
+  uiBtn(nextMeta?"进入第 "+(lv+1)+" 关":"回到路线",x+28,y+h-110,bw,46,function(){
     Sfx.step();
     if(Game.level>=LEVEL_N){ openMap(); return; }
     startLevel(Game.level+1);
@@ -4693,13 +4731,13 @@ function drawOver(){
   ctx.font="600 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.66)";
   ctx.fillText("目标 "+tg+" 条，你抢到 "+Game.caught+" 条，还差 "+gap+" 条",cx,y+88);
   ctx.font="700 12px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
-  ctx.fillText("猫抢走 "+Game.catBones+" 条 · 共少 "+lost+" 秒 · 连击最高 ×"+Game.maxCombo,cx,y+112);
+  ctx.fillText("猫抢走 "+Game.catBones+" 条，倒计时扣了 "+lost+" 秒 · 最高连击 ×"+Game.maxCombo,cx,y+112);
   ctx.restore();
 
   const bw=w-56;
   let by=y+134;
   if(showAd){
-    uiBtn((AD_UNIT_ID||Portal.canReward())?"看广告 · 再加 15 秒":"直接续 15 秒",x+28,by,bw,48,function(){
+    uiBtn((AD_UNIT_ID||Portal.canReward())?"看视频 · 补 15 秒":"免费补 15 秒（本关 1 次）",x+28,by,bw,48,function(){
       Sfx.step(); showRewarded(function(state){
         if(state==="skip"){ toast("看完整条才给奖励"); return; }
         Game.adUsed=true; Game.mercy=true; Game.tLeft+=15;

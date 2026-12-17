@@ -2,7 +2,7 @@
    代码、页面、图集 png 全部走「先网络、失败再缓存」——图集必须跟着代码一起更新，
    否则「新 game.js + 缓存里的旧图集」会让帧坐标落到旧图空白区，角色整只消失。
    只有图标这类永不变化的小图走「先缓存」。 */
-const CACHE = "bfmcat-v174";
+const CACHE = "bfmcat-v175";
 const ASSETS = [
   "./",
   "./index.html",
