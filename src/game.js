@@ -4705,18 +4705,20 @@ function goHome(){
 }
 
 /* ===================== 排行榜：全服榜（在线） + 好友榜 ===================== */
-/* 免费后端用 LeanCloud 国际版「开发版」：3 万请求/天、1GB 存储、免备案域名、浏览器可直连。
-   开启三步：
-     1) 打开 https://leancloud.app 注册（手机号即可）→ 创建应用
-     2) 应用 → 设置 → 应用 Keys，复制 AppID / AppKey
-     3) 填到下面 appId / appKey，重新打包发布（第一次写入会自动建 Score 表）
-   不填也能玩：面板自动落到「好友榜」，语音/存档都不受影响。 */
+/* 微信端走「云开发」：云函数 rank + scores 集合，微信里直接可用，不花钱、不用域名备案，
+   免登录、免鉴权，客户端不需要配置任何域名白名单。
+   网页端走 LeanCloud 国际版「开发版」：3 万请求/天、1GB 存储、免备案域名、浏览器可直连；
+   填了 appId / appKey 才会开启，否则面板落到好友榜，不影响其它功能。 */
 const RANK_CFG = {
-  appId: "", appKey: "", cls: "Score", limit: 50,
+  /* 微信云开发：环境 ID 与云函数名（已部署，改环境才需要动） */
+  env: "cloud1-d7g53fxcufce26bb6", fn: "rank",
+  /* 网页端 LeanCloud：空着 = 未开启 */
+  appId: "", appKey: "", cls: "Score",
+  limit: 50,
   base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
 };
 
-const Rank = { tab:0, state:"off", err:"", list:[], at:0 };
+const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0 };
 
 function rankBase(){
   if(RANK_CFG.base) return RANK_CFG.base.replace(/\/+$/,"");
@@ -4724,6 +4726,29 @@ function rankBase(){
   return "https://"+String(RANK_CFG.appId).slice(0,8).toLowerCase()+".api.lncldglobal.com/1.1";
 }
 function rankOn(){ return !!rankBase(); }
+
+/* 微信端云开发（小游戏内置 wx.cloud，基础库 2.2.3+） */
+function rankCloud(){
+  if(!IS_WECHAT) return null;
+  try{ if(typeof wx!=="undefined" && wx.cloud) return wx.cloud; }catch(e){}
+  return null;
+}
+function rankMode(){
+  if(rankCloud() && RANK_CFG.env) return "cloud";
+  if(rankOn()) return "lean";
+  return "";
+}
+let cloudReady=false;
+function cloudCall(data,cb){
+  const c=rankCloud();
+  if(!c){ cb(new Error("微信云开发不可用"),null); return; }
+  try{
+    if(!cloudReady){ c.init({ env:RANK_CFG.env, traceUser:false }); cloudReady=true; }
+    c.callFunction({ name:RANK_CFG.fn||"rank", data:data,
+      success:function(r){ cb(null,(r&&r.result)||null); },
+      fail:function(e){ cb(new Error((e&&e.errMsg)||"云函数调用失败"),null); } });
+  }catch(e){ cb(e,null); }
+}
 
 function rankInit(){
   let dirty=false;
@@ -4799,11 +4824,23 @@ function rankNorm(d){
 }
 
 function rankFetch(force){
-  if(!rankOn()) return;
+  const mode=rankMode();
+  if(!mode) return;
   const now=Date.now();
   if(Rank.state==="loading") return;
   if(!force && Rank.state==="ok" && now-Rank.at<15000) return;
   Rank.state="loading"; Rank.err="";
+  if(mode==="cloud"){
+    cloudCall({ op:"list", limit:RANK_CFG.limit }, function(err,res){
+      if(err||!res||!res.ok){
+        Rank.state="err"; Rank.err=String((err&&err.message)||(res&&res.msg)||"云函数返回异常"); return;
+      }
+      Rank.list=(res.list||[]).slice(0,RANK_CFG.limit);
+      Rank.myRank=+res.rank||0;
+      Rank.state="ok"; Rank.at=now;
+    });
+    return;
+  }
   netReq({ url:rankBase()+"/classes/"+RANK_CFG.cls+"?order=-score&limit="+RANK_CFG.limit+
       "&keys=uid,name,score,star,fish,combo,at", headers:rankHeaders() },
     function(err,data){
@@ -4812,11 +4849,20 @@ function rankFetch(force){
     });
 }
 
-/* 提交：一个 uid 只留一行（objectId 固定成 uid，已存在就 PUT 覆盖） */
+/* 提交：一个 uid 只留一行（微信端由云函数按 openid 覆盖，网页端按 objectId 覆盖） */
 function rankSubmit(force){
-  if(!rankOn()) return;
+  const mode=rankMode();
+  if(!mode) return;
   const r=saveRecText(), s=(save.catches||0);
   if(!force && s<=(save.ranked||0)) return;
+  if(mode==="cloud"){
+    cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
+        score:s, star:r.starSum, fish:r.catches, combo:r.combo },
+      function(err,res){
+        if(!err && res && res.ok){ save.ranked=s; persist(); }
+      });
+    return;
+  }
   const body={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
     star:r.starSum, fish:r.catches, combo:r.combo, at:Date.now() };
   const base=rankBase()+"/classes/"+RANK_CFG.cls;
@@ -4841,7 +4887,7 @@ let rankSent=false, rankEmpty=0, rankT=0;
 function openRank(){
   Scene="rank"; rankT=0; rankSent=false; rankEmpty=0;
   rankInit();
-  Rank.tab = rankOn() ? 0 : (WX&&WX.getOpenDataContext ? 1 : 0);
+  Rank.tab = rankMode() ? 0 : (WX&&WX.getOpenDataContext ? 1 : 0);
   rankFetch(true);
 }
 
@@ -4875,15 +4921,15 @@ function drawRank(dt){
   uiCard(cx,cy,cw,chh);
   drawCatChip(cx+34,cy+chh/2,save.catSkin);
 
-  const pos=rankMyPos();
+  const pos=Rank.myRank||rankMyPos();
   ctx.save();
   ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(String(save.nick||"抓鱼小猫"),cx+58,cy+17);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
   ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 连击 ×"+r.combo,cx+58,cy+38);
   ctx.textAlign="right"; ctx.font="900 11px "+FONT;
-  ctx.fillStyle = rankOn() ? (pos?P.orange:"rgba(36,28,24,.35)") : "rgba(36,28,24,.35)";
-  ctx.fillText(rankOn() ? (pos?("全服第 "+pos):"尚未上榜") : "在线榜未开",cx+cw-60,cy+38);
+  ctx.fillStyle = rankMode() ? (pos?P.orange:"rgba(36,28,24,.35)") : "rgba(36,28,24,.35)";
+  ctx.fillText(rankMode() ? (pos?("全服第 "+pos):"尚未上榜") : "在线榜未开",cx+cw-60,cy+38);
   ctx.restore();
 
   const bw=44,bh=25,bx=cx+cw-bw-10,by=cy+(chh-bh)/2;
@@ -4897,7 +4943,7 @@ function drawRank(dt){
 
   const ty=cy+chh+12, th=34, tw=(cw-6)/2;
   drawTab(cx,ty,tw,th,"全服榜",Rank.tab===0,function(){
-    if(!rankOn()){ Sfx.step(); toast("在线榜还没开通"); return; }
+    if(!rankMode()){ Sfx.step(); toast("在线榜还没开通"); return; }
     Sfx.step(); Rank.tab=0; rankFetch(true);
   });
   drawTab(cx+tw+6,ty,tw,th,"好友榜",Rank.tab===1,function(){ Sfx.step(); Rank.tab=1; rankSent=false; });
@@ -4914,13 +4960,13 @@ function drawRankOnline(x,y,w,h,dt){
   ctx.beginPath(); rr(ctx,x,y,w,h,18); ctx.fillStyle=P.paper; ctx.fill(); ctx.clip();
   ctx.textAlign="center"; ctx.textBaseline="middle";
 
-  if(!rankOn()){
+  if(!rankMode()){
     ctx.font="900 14px "+FONT; ctx.fillStyle="rgba(36,28,24,.62)";
     ctx.fillText("全服榜还没开通",x+w/2,y+h/2-26);
     ctx.font="700 11.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-    ctx.fillText("开通后能看到所有玩家的抓鱼成绩",x+w/2,y+h/2+2);
+    ctx.fillText(IS_WECHAT?"微信端已接云开发，重进一次游戏试试":"开通后能看到所有玩家的抓鱼成绩",x+w/2,y+h/2+2);
     ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
-    ctx.fillText("开发者：填游戏里 RANK_CFG 的 AppID / AppKey",x+w/2,y+h/2+30);
+    ctx.fillText(IS_WECHAT?"仍在失败请检查云函数 rank 是否部署":"开发者：填游戏里 RANK_CFG 的 AppID / AppKey",x+w/2,y+h/2+30);
   }else if(Rank.state==="loading"){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
     ctx.fillText("正在拉取全服成绩…",x+w/2,y+h/2);

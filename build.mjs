@@ -125,8 +125,9 @@ function buildOne(key) {
       projectname: "bie-wei-na-zhi-mao",
       compileType: "game",
       libVersion: "3.5.6",
+      cloudfunctionRoot: "cloudfunctions/",
       setting: { es6: false, enhance: false, minified: false, urlCheck: false, postcss: false, ignoreUploadUnusedFiles: false },
-      packOptions: { ignore: [{ type: "folder", value: "dev" }] }
+      packOptions: { ignore: [{ type: "folder", value: "dev" }, { type: "folder", value: "cloudfunctions" }] }
     });
   } else if (key === "douyin") {
     writeJson(join(dir, "project.config.json"), {
