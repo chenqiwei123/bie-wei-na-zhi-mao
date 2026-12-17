@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>好友榜版式预览</title>
+<style>
+  html,body{margin:0;padding:0;background:#FDF6E8;}
+  canvas{display:block;margin:0 auto;}
+</style>
+</head>
+<body>
+<canvas id="sc" width="780" height="1000" style="width:390px;height:500px;"></canvas>
+<script>
+/* 用假 wx 跑 src/open-data/wechat.js，只为看好友榜的排版（不涉及真机逻辑） */
+(function(){
+  var cv = document.getElementById('sc');
+  var msgCb = null;
+  var friends = [
+    {nickname:'橘子汽水',    avatarUrl:'', KVDataList:[kv('best',36), kv('time',288), kv('meta',{nick:'橘子汽水',done:12,fish:412,combo:12})]},
+    {nickname:'隔壁老王的猫',avatarUrl:'', KVDataList:[kv('best',33), kv('time',305), kv('meta',{nick:'隔壁老王的猫',done:11,fish:377,combo:9})]},
+    {nickname:'一条小鱼干',  avatarUrl:'', KVDataList:[kv('best',30), kv('time',331), kv('meta',{nick:'一条小鱼干',done:11,fish:355,combo:8})]},
+    {nickname:'摸鱼达人',    avatarUrl:'', KVDataList:[kv('best',28), kv('time',342), kv('meta',{nick:'摸鱼达人',done:10,fish:298,combo:7})]},
+    {nickname:'猫猫队长',    avatarUrl:'', KVDataList:[kv('best',26), kv('time',366), kv('meta',{nick:'猫猫队长',done:10,fish:276,combo:6})]},
+    {nickname:'半夜不睡',    avatarUrl:'', KVDataList:[kv('best',24), kv('time',389), kv('meta',{nick:'半夜不睡',done:9,fish:251,combo:5})]},
+    {nickname:'喵喵拳',      avatarUrl:'', KVDataList:[kv('best',22), kv('time',402), kv('meta',{nick:'喵喵拳',done:9,fish:230,combo:5})]}
+  ];
+  function kv(key, v){
+    if(key === 'meta') return {key:'meta', value:JSON.stringify(v)};
+    return {key:key, value:JSON.stringify({wxgame:{score:v, update_time:0}})};
+  }
+  window.wx = {
+    getSharedCanvas:function(){ return cv; },
+    onMessage:function(cb){ msgCb = cb; },
+    getFriendCloudStorage:function(o){
+      setTimeout(function(){ o.success && o.success({data:friends}); }, 10);
+    },
+    getUserCloudStorage:function(o){
+      setTimeout(function(){ o.success && o.success({KVDataList:[
+        kv('best',20), kv('time',363), kv('meta',{nick:'抓鱼小猫734',done:8,fish:57,combo:6})
+      ]}); }, 10);
+    },
+    createImage:function(){
+      var img = new Image();
+      img.onload = null; img.onerror = null;
+      setTimeout(function(){ img.onerror && img.onerror(); }, 1);
+      return img;
+    }
+  };
+  window.addEventListener('load', function(){
+    var s = document.createElement('script');
+    s.src = '../src/open-data/wechat.js';
+    s.onload = function(){
+      cv.width = 390 * 2; cv.height = 500 * 2;
+      msgCb({type:'show', key:'best', keys:['best','time','meta'], nick:'抓鱼小猫734', w:390, h:500, dpr:2});
+    };
+    document.body.appendChild(s);
+  });
+})();
+</script>
+</body>
+</html>

@@ -2772,6 +2772,8 @@ function updatePlay(d,rt){
   const g=Game;
   /* 开局横幅 1.5 秒：计时与鱼群都先停，先看清本关叫什么 */
   if(g.introT>0){ g.introT=Math.max(0,g.introT-rt); return; }
+  /* 本关实际耗时：排行榜的速度维度用它，和局内倒计时同一把尺 */
+  g.levelT=(g.levelT||0)+rt;
   if(g.tLeft>0){
     g.tLeft-=rt;
     if(g.tLeft<=0){ g.tLeft=0; updateTimeBar(); onTimeUp(); return; }
@@ -2947,6 +2949,7 @@ function startLevel(lv){
   const c=levelCfg(lv);
   Game.level=lv; Object.assign(Game,c);
   Game.tLeft=c.time; Game.total=c.time; Game.timeFlash=0;
+  Game.levelT=0;
   Game.caught=0; Game.caughtSp=[]; Game.catBones=0; Game.combo=0; Game.maxCombo=0; Game.crit=0;
   Game.fish=[]; for(let i=0;i<c.fishN;i++) Game.fish.push(newFish());
   Game.tug=null; Game.jumpTimer=.85; Game.overDelay=0;
@@ -2999,6 +3002,10 @@ function finishPerform(){
   save.bones+=gain;
   save.wins=(save.wins||0)+1;
   save.stars[lv]=Math.max(prev,stars);
+  /* 记录本关最快用时（速度榜的原料）：只记更快的那次 */
+  const sec=Math.max(1,Math.round(Game.levelT||0));
+  save.times=save.times||{};
+  if(!save.times[lv]||sec<save.times[lv]) save.times[lv]=sec;
   save.maxLevel=Math.max(save.maxLevel||1,lv+1);
   persist();
   Game.resStars=stars; Game.resGain=gain; Game.resFirst=first; Game.resGift=gift;
@@ -3023,6 +3030,7 @@ function defaultSave(){
     uid:"", nick:"", ranked:0,
     stars:{}, chapterGift:{}, maxLevel:1, level:1, muted:false, places:0, tut:0,
     owned:{cat:["orange"],fish:["fish"],act:[]},
+    times:{}, crownWeek:0,
     plays:0, wins:0, catches:0, bestCombo:0, totalHits:0 };
 }
 function loadSave(){
@@ -3036,6 +3044,8 @@ function loadSave(){
   if(!save.owned.cat) save.owned.cat=["orange"];
   if(!save.owned.fish) save.owned.fish=["fish"];
   if(!save.owned.act) save.owned.act=[];
+  if(!save.times) save.times={};
+  if(!save.crownWeek) save.crownWeek=0;
   /* 旧皮肤已下架：统一迁移到唯一外观，避免出现不存在的 id */
   if(save.catSkin!=="orange") save.catSkin="orange";
   if(save.foodSkin!=="fish") save.foodSkin="fish";
@@ -3048,12 +3058,22 @@ function persist(){
 }
 
 function saveRecText(){
-  const st=save.stars||{};
-  let done=0,starSum=0;
-  for(let n=1;n<=LEVEL_N;n++){ if(st[n]>0){ done++; starSum+=st[n]; } }
-  return { done:done, starSum:starSum,
+  const st=save.stars||{}, tm=save.times||{};
+  let done=0,starSum=0,timeSum=0,timed=0;
+  for(let n=1;n<=LEVEL_N;n++){
+    if(st[n]>0){ done++; starSum+=st[n]; if(tm[n]>0){ timeSum+=tm[n]; timed++; } }
+  }
+  return { done:done, starSum:starSum, timeSum:timeSum, timed:timed,
+    avgSec:timed?Math.round(timeSum/timed):0,
     catches:save.catches||0, combo:save.bestCombo||0,
     plays:save.plays||0, wins:save.wins||0 };
+}
+
+/* 秒 → 3:24 */
+function fmtSec(s){
+  s=Math.max(0,Math.round(s||0));
+  const m=Math.floor(s/60), r=s%60;
+  return m+":"+(r<10?"0":"")+r;
 }
 
 /* ===================== 平台能力（排行榜 / 激励视频 / 分享） ===================== */
@@ -3064,12 +3084,14 @@ const AD_UNIT_ID = IS_WECHAT ? "adunit-895fb314628131c2" : "";
 function uploadScore(){
   if(!WX.setUserCloudStorage) return;
   const r=saveRecText();
-  WX.setUserCloudStorage({
-    KVDataList:[{ key:"best", value:JSON.stringify({
-      wxgame:{ score:r.starSum, update_time:Math.floor(Date.now()/1000) }
-    })}],
-    fail:function(){}
-  });
+  const now=Math.floor(Date.now()/1000);
+  /* best=星星数（好友榜主排序），time=累计最快用时秒数（越小越强），meta=自定义昵称 */
+  const kv=[
+    { key:"best", value:JSON.stringify({ wxgame:{ score:r.starSum, update_time:now } }) },
+    { key:"time", value:JSON.stringify({ wxgame:{ score:r.timeSum, update_time:now } }) }
+  ];
+  if(save.nick) kv.push({ key:"meta", value:JSON.stringify({ nick:save.nick, done:r.done, combo:r.combo, fish:r.catches }) });
+  WX.setUserCloudStorage({ KVDataList:kv, fail:function(){} });
 }
 
 function shareScore(){
@@ -4721,7 +4743,7 @@ const RANK_CFG = {
   base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
 };
 
-const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null };
+const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null, gap:0, lastRank:0 };
 
 function rankBase(){
   if(RANK_CFG.base) return RANK_CFG.base.replace(/\/+$/,"");
@@ -4826,20 +4848,20 @@ function rankNorm(d){
     const r=rows[i]; if(!r) continue;
     const uid=r.uid||r.objectId||("x"+i);
     const it={ id:uid, n:String(r.name||"神秘玩家").slice(0,10),
-      s:+r.score||0, st:+r.star||0, f:+r.fish||0, c:+r.combo||0, t:+r.at||0 };
+      s:+r.score||0, st:+r.star||0, sec:+r.sec||0, f:+r.fish||0, c:+r.combo||0, t:+r.at||0 };
     if(!map[uid]||map[uid].s<it.s) map[uid]=it;
   }
   for(const k in map) out.push(map[k]);
-  out.sort(function(a,b){ return b.s-a.s||b.st-a.st; });
+  out.sort(function(a,b){ return (b.st-a.st)||((a.sec||1e9)-(b.sec||1e9))||(b.s-a.s); });
   return out;
 }
 
-/* 云端 / 自建榜返回的行结构统一成 {id,n,s,st,f,c,t,me} */
+/* 云端 / 自建榜返回的行结构统一成 {id,n,s,st,sec,f,c,t,me} */
 function rankMapRows(list){
   return (list||[]).slice(0,RANK_CFG.limit).map(function(p){
     const id=String(p.id||p.uid||"");
     return { id:id, n:String(p.n||p.name||"神秘玩家").slice(0,10),
-             s:+p.s||0, st:+p.st||0, f:+p.f||0, c:+p.c||0, t:+p.t||0,
+             s:+p.s||0, st:+p.st||0, sec:+p.sec||0, f:+p.f||0, c:+p.c||0, t:+p.t||0,
              me:!!p.me || (!!save.uid && id===save.uid) };
   });
 }
@@ -4859,6 +4881,7 @@ function rankFetch(force){
       Rank.list=rankMapRows(res.list);
       Rank.myRank=+res.rank||0;
       Rank.mine=res.mine||null;
+      Rank.gap=+res.gap||0;
       Rank.state="ok"; Rank.at=now;
     });
     return;
@@ -4884,17 +4907,28 @@ function rankFetch(force){
     });
 }
 
-/* 提交：一个 uid 只留一行（微信端由云函数按 openid 覆盖，网页端按 objectId 覆盖） */
+/* 提交：一个 uid 只留一行（微信端由云函数按 openid 覆盖，网页端按 objectId 覆盖）
+   判重看「星数 + 最快用时」而不是抓鱼数：星星涨了、用时缩短了都要上榜 */
 function rankSubmit(force){
   const mode=rankMode();
   if(!mode) return;
   const r=saveRecText(), s=(save.catches||0);
-  if(!force && s<=(save.ranked||0)) return;
+  const stamp=r.starSum+":"+r.timeSum;
+  if(!force && stamp===(save.rankStamp||"")) return;
+  const done=function(res){
+    save.rankStamp=stamp; save.ranked=s; persist();
+    const nr=+((res&&res.rank)||0);
+    if(nr){
+      const prev=Rank.lastRank||0;
+      if(prev&&nr<prev){ toast("反超 "+(prev-nr)+" 人，全服第 "+nr+" 名"); }
+      Rank.lastRank=nr; Rank.myRank=nr;
+    }
+  };
   if(mode==="cloud"){
     cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
-        score:s, star:r.starSum, fish:r.catches, combo:r.combo },
+        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo },
       function(err,res){
-        if(!err && res && res.ok){ save.ranked=s; persist(); }
+        if(!err && res && res.ok) done(res);
       });
     return;
   }
@@ -4903,23 +4937,44 @@ function rankSubmit(force){
     if(RANK_CFG.http&&RANK_CFG.http.key) headers["x-rank-key"]=RANK_CFG.http.key;
     netReq({ url:rankHttpBase()+"/rank", method:"POST", headers:headers,
         body:{ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
-               star:r.starSum, fish:r.catches, combo:r.combo } },
+               star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo } },
       function(err,res){
-        if(!err && res && res.ok){ save.ranked=s; persist(); }
+        if(!err && res && res.ok) done(res);
       });
     return;
   }
   const body={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
-    star:r.starSum, fish:r.catches, combo:r.combo, at:Date.now() };
+    star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, at:Date.now() };
   const base=rankBase()+"/classes/"+RANK_CFG.cls;
   netReq({ url:base, method:"POST", headers:rankHeaders(),
       body:{ objectId:save.uid, uid:body.uid, name:body.name, score:body.score,
-             star:body.star, fish:body.fish, combo:body.combo, at:body.at } },
+             star:body.star, sec:body.sec, fish:body.fish, combo:body.combo, at:body.at } },
     function(err){
-      if(!err){ save.ranked=s; persist(); return; }
+      if(!err){ done(null); return; }
       netReq({ url:base+"/"+save.uid, method:"PUT", headers:rankHeaders(), body:body },
-        function(e2){ if(!e2){ save.ranked=s; persist(); } });
+        function(e2){ if(!e2) done(null); });
     });
+}
+
+/* 本周编号（ISO 周）：榜首奖励一周只能领一次 */
+function crownWeekNow(){
+  const d=new Date();
+  const t=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
+  const day=t.getUTCDay()||7;
+  t.setUTCDate(t.getUTCDate()+4-day);
+  const y0=new Date(Date.UTC(t.getUTCFullYear(),0,1));
+  const wk=Math.ceil(((t-y0)/86400000+1)/7);
+  return t.getUTCFullYear()*100+wk;
+}
+function crownReady(){
+  return rankMode() && (Rank.myRank||rankMyPos())===1 && save.crownWeek!==crownWeekNow();
+}
+function claimCrown(){
+  if(!crownReady()){ Sfx.fail(); return; }
+  save.crownWeek=crownWeekNow();
+  save.bones=(save.bones||0)+100;
+  persist();
+  Sfx.levelUp(); Sfx.coin(); toast("榜首奖励 +100 骨头，本周守住第一名");
 }
 
 function rankMyPos(){
@@ -4982,10 +5037,19 @@ function drawRank(dt){
   ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(nickTxt,cx+80,cy+17);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-  ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 连击 ×"+r.combo,cx+80,cy+38);
+  ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 用时 "+(r.timeSum?fmtSec(r.timeSum):"--:--"),cx+80,cy+38);
   ctx.textAlign="right"; ctx.font="900 11px "+FONT;
   ctx.fillStyle = rankMode() ? (pos?P.orange:"rgba(36,28,24,.35)") : "rgba(36,28,24,.35)";
-  ctx.fillText(rankMode() ? (pos?("全服第 "+pos):"打一局就上榜") : "在线榜未开",cx+cw-60,cy+38);
+  ctx.fillText(rankMode() ? (pos?("全服第 "+pos):"打一局就上榜") : "在线榜未开",cx+cw-60,cy+27);
+  if(rankMode() && pos>1){
+    const gap=Rank.gap||0;
+    ctx.font="800 8.5px "+FONT; ctx.fillStyle="rgba(232,118,60,.85)";
+    const upName=(Rank.mine&&Rank.mine.upName)||"";
+    ctx.fillText(gap>0?("差 "+gap+"★ 追上"+(upName||"上一名")):"同分，用时再快点",cx+cw-60,cy+47);
+  }else if(rankMode() && pos===1){
+    ctx.font="800 8.5px "+FONT; ctx.fillStyle="#C98A1E";
+    ctx.fillText("守擂中",cx+cw-60,cy+47);
+  }
   ctx.restore();
 
   const bw=44,bh=25,bx=cx+cw-bw-10,by=cy+(chh-bh)/2;
@@ -4997,12 +5061,28 @@ function drawRank(dt){
   ctx.fillText("改名",bx+bw/2,by+bh/2+0.5); ctx.restore();
   HITS.push({x:bx,y:by,w:bw,h:bh,fn:function(){ Sfx.step(); rankRename(); }});
 
-  const ty=cy+chh+12, th=34, tw=(cw-6)/2;
+  const ty=cy+chh+12, th=34;
+  const crown=crownReady();
+  const tabsW=crown?(cw-64):cw;
+  const tw=(tabsW-6)/2;
   drawTab(cx,ty,tw,th,"全服榜",Rank.tab===0,function(){
     if(!rankMode()){ Sfx.step(); toast("在线榜还没开通"); return; }
     Sfx.step(); Rank.tab=0; rankFetch(true);
   });
   drawTab(cx+tw+6,ty,tw,th,"好友榜",Rank.tab===1,function(){ Sfx.step(); Rank.tab=1; rankSent=false; });
+  if(crown){
+    const bw2=cw-tabsW-6, bx2=cx+tabsW+6;
+    HITS.push({x:bx2,y:ty,w:bw2,h:th,fn:function(){ claimCrown(); }});
+    ctx.save(); ctx.beginPath(); rr(ctx,bx2,ty,bw2,th,th*.5);
+    const grd=ctx.createLinearGradient(bx2,ty,bx2,ty+th);
+    grd.addColorStop(0,"#FFD874"); grd.addColorStop(1,"#E8A62E");
+    ctx.fillStyle=grd; ctx.fill();
+    ctx.lineWidth=2.5; ctx.strokeStyle=P.ink; ctx.stroke();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="900 12px "+FONT; ctx.fillStyle=P.ink;
+    ctx.fillText("领奖",bx2+bw2/2,ty+th/2+1);
+    ctx.restore();
+  }
 
   const x=cx, y=ty+th+10, w=cw, h=H-y-72;
   if(Rank.tab===0) drawRankOnline(x,y,w,h,dt);
@@ -5046,7 +5126,7 @@ function drawRankOnline(x,y,w,h,dt){
     const reserve=showPinned?(rowH+14):0;
     const max=Math.min(rows.length,Math.max(1,Math.floor((h-26-reserve)/rowH)));
 
-    function rankRow(i,rankNo,name,star,combo,score,mine,ry){
+    function rankRow(i,rankNo,name,star,sec,score,mine,ry){
       if(mine){
         ctx.beginPath(); rr(ctx,x+6,ry+2,w-12,rowH-4,12);
         ctx.fillStyle="rgba(232,118,60,.16)"; ctx.fill();
@@ -5056,30 +5136,46 @@ function drawRankOnline(x,y,w,h,dt){
       }
       const rankColor = rankNo===1?"#C98A1E":(rankNo===2?"#8C8C8C":(rankNo===3?"#B4713A":"rgba(36,28,24,.42)"));
       ctx.textAlign="center"; ctx.textBaseline="middle";
+      if(rankNo===1){
+        /* 第一名挂个小金冠：让"抢第一"这件事有画面感 */
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(x+pad+6,ry+rowH/2+3);
+        ctx.lineTo(x+pad+6,ry+rowH/2-7);
+        ctx.lineTo(x+pad+11,ry+rowH/2-1);
+        ctx.lineTo(x+pad+16,ry+rowH/2-8);
+        ctx.lineTo(x+pad+21,ry+rowH/2-1);
+        ctx.lineTo(x+pad+26,ry+rowH/2-7);
+        ctx.lineTo(x+pad+26,ry+rowH/2+3);
+        ctx.closePath();
+        ctx.fillStyle="#F2C14E"; ctx.fill();
+        ctx.lineWidth=1.6; ctx.strokeStyle="rgba(36,28,24,.6)"; ctx.stroke();
+        ctx.restore();
+      }
       ctx.font=(rankNo<4?"900 ":"800 ")+(rankNo<4?15:13)+"px "+FONT;
       ctx.fillStyle=rankColor;
-      ctx.fillText(String(rankNo),x+pad+14,ry+rowH/2);
+      ctx.fillText(String(rankNo),x+pad+16,ry+rowH/2+(rankNo===1?5:0));
 
-      const nameX=x+pad+34;
+      const nameX=x+pad+38;
       ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
       ctx.fillText(name,nameX,ry+rowH/2-7);
       if(mine){
-        const nw=Math.min(ctx.measureText(name).width,w*.46);
+        const nw=Math.min(ctx.measureText(name).width,w*.42);
         ctx.beginPath(); rr(ctx,nameX+nw+6,ry+rowH/2-14,18,14,4);
         ctx.fillStyle=P.orange; ctx.fill();
         ctx.font="900 9px "+FONT; ctx.fillStyle="#FFF6E8";
         ctx.textAlign="center"; ctx.fillText("我",nameX+nw+15,ry+rowH/2-6.5);
       }
       ctx.textAlign="left"; ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-      ctx.fillText("★"+star+" · 连击 ×"+combo,nameX,ry+rowH/2+9);
+      ctx.fillText("★"+star+(sec?(" · 用时 "+fmtSec(sec)):" · 用时 --:--"),nameX,ry+rowH/2+9);
 
-      ctx.textAlign="right"; ctx.font="900 13.5px "+FONT; ctx.fillStyle=P.orange;
+      ctx.textAlign="right"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.orange;
       ctx.fillText("鱼 "+score,x+w-pad-4,ry+rowH/2);
     }
 
     for(let i=0;i<max;i++){
       const p=rows[i];
-      rankRow(i,i+1,p.n,p.st,p.c,p.s,isMine(p),y+4+i*rowH);
+      rankRow(i,i+1,p.n,p.st,p.sec,p.s,isMine(p),y+4+i*rowH);
     }
     if(showPinned){
       const ry=y+4+max*rowH+8, mr=Rank.mine||{}, rr2=saveRecText();
@@ -5088,11 +5184,11 @@ function drawRankOnline(x,y,w,h,dt){
       ctx.beginPath(); ctx.moveTo(x+18,ry); ctx.lineTo(x+w-18,ry); ctx.stroke();
       if(ctx.setLineDash) ctx.setLineDash([]); ctx.restore();
       rankRow(max+1,myRank,String(mr.n||save.nick||"抓鱼小猫"),
-        (+mr.st||rr2.starSum),(+mr.c||rr2.combo),(+mr.s||save.catches),true,ry+6);
+        (+mr.st||rr2.starSum),(+mr.sec||rr2.timeSum),(+mr.s||save.catches),true,ry+6);
     }else{
       ctx.textAlign="center"; ctx.textBaseline="middle";
       ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
-      ctx.fillText("按累计抓鱼排名 · 每局结束自动上传",x+w/2,y+h-10);
+      ctx.fillText("星星多的靠前 · 同星比谁用时短 · 每局结束自动上传",x+w/2,y+h-10);
     }
   }
   ctx.restore();
@@ -5109,10 +5205,11 @@ function drawRankFriends(x,y,w,h,dt){
   const ready=!!(sc&&sc.width);
 
   if(odc){
-    if(!rankSent){ odc.postMessage({type:"show",key:"best",w:w,h:h,dpr:DPR}); rankSent=true; rankEmpty=0; }
+    const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),w:w,h:h,dpr:DPR};
+    if(!rankSent){ odc.postMessage(msg); rankSent=true; rankEmpty=0; }
     else if(!ready){
       rankEmpty+=dt;
-      if(rankEmpty>0.4){ odc.postMessage({type:"show",key:"best",w:w,h:h,dpr:DPR}); rankEmpty=0; }
+      if(rankEmpty>0.4){ odc.postMessage(msg); rankEmpty=0; }
     }
   }
 
