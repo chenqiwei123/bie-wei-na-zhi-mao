@@ -196,7 +196,18 @@ try{
       /* 额外：直接切到某个界面看排版（home / how / map / rank / shop / tut 不进） */
       var sc = q.get("scene");
       if (sc){
-        Game.mode = "home"; Scene = sc;
+        if (sc === "rank"){
+          if (q.get("rankmock")) RANK_CFG.base = q.get("rankmock");
+          save.nick = q.get("nick") || save.nick || "抓鱼小猫";
+          save.uid = q.get("uid") || "u_test";
+          save.catches = +(q.get("catches") || 37);
+          save.bestCombo = +(q.get("combo") || 9);
+          save.stars = {1:3,2:3,3:2,4:1};
+          openRank();
+          if (q.get("rtab")) Rank.tab = +q.get("rtab");
+        } else {
+          Game.mode = "home"; Scene = sc;
+        }
         if (sc === "map") save.maxLevel = 7;
         if (sc === "shop") { save.bones = 260; }
         Game.timeScale = 0;

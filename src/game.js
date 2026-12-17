@@ -3003,6 +3003,7 @@ function finishPerform(){
   persist();
   Game.resStars=stars; Game.resGain=gain; Game.resFirst=first; Game.resGift=gift;
   uploadScore();
+  rankSubmit();
   Native.gcSubmit(save.catches||0);
   Sfx.step();
 }
@@ -3019,6 +3020,7 @@ function endMatch(reason){
 /* ===================== 存档 ===================== */
 function defaultSave(){
   return { bones:20, catSkin:"orange", foodSkin:"fish", catAct:"",
+    uid:"", nick:"", ranked:0,
     stars:{}, chapterGift:{}, maxLevel:1, level:1, muted:false, places:0, tut:0,
     owned:{cat:["orange"],fish:["fish"],act:[]},
     plays:0, wins:0, catches:0, bestCombo:0, totalHits:0 };
@@ -4702,48 +4704,280 @@ function goHome(){
   setMood("cold",0);
 }
 
-/* ===================== 排行榜（开放数据域） ===================== */
-function openRank(){
-  Scene="rank";
-  rankT=0; rankSent=false; rankEmpty=0;
+/* ===================== 排行榜：全服榜（在线） + 好友榜 ===================== */
+/* 免费后端用 LeanCloud 国际版「开发版」：3 万请求/天、1GB 存储、免备案域名、浏览器可直连。
+   开启三步：
+     1) 打开 https://leancloud.app 注册（手机号即可）→ 创建应用
+     2) 应用 → 设置 → 应用 Keys，复制 AppID / AppKey
+     3) 填到下面 appId / appKey，重新打包发布（第一次写入会自动建 Score 表）
+   不填也能玩：面板自动落到「好友榜」，语音/存档都不受影响。 */
+const RANK_CFG = {
+  appId: "", appKey: "", cls: "Score", limit: 50,
+  base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
+};
+
+const Rank = { tab:0, state:"off", err:"", list:[], at:0 };
+
+function rankBase(){
+  if(RANK_CFG.base) return RANK_CFG.base.replace(/\/+$/,"");
+  if(!RANK_CFG.appId) return "";
+  return "https://"+String(RANK_CFG.appId).slice(0,8).toLowerCase()+".api.lncldglobal.com/1.1";
 }
-let rankSent=false, rankEmpty=0;
+function rankOn(){ return !!rankBase(); }
+
+function rankInit(){
+  let dirty=false;
+  if(!save.uid){ save.uid="u"+Math.random().toString(36).slice(2,10); dirty=true; }
+  if(!save.nick){ save.nick="抓鱼小猫"+randi(100,999); dirty=true; }
+  if(dirty) persist();
+}
+
+function rankRename(){
+  const ok=function(v){
+    v=String(v||"").replace(/[\s\r\n]+/g,"").slice(0,10);
+    if(!v) return;
+    save.nick=v; persist(); Sfx.step();
+    rankSubmit(true); rankFetch(true);
+  };
+  if(PLATFORM==="web" && typeof window!=="undefined" && window.prompt){
+    const v=window.prompt("起个名字（最多 10 个字）",save.nick||"");
+    if(v!==null) ok(v);
+    return;
+  }
+  const api=HOST.api;
+  if(api && typeof api.showModal==="function"){
+    try{
+      api.showModal({ title:"起个名字", editable:true, placeholderText:"最多 10 个字", content:save.nick||"",
+        success:function(r){ if(r&&r.confirm) ok(r.content); } });
+      return;
+    }catch(e){}
+  }
+  toast("当前端不支持改名，去网页版改一下");
+}
+
+function rankHeaders(){
+  return { "X-LC-Id":RANK_CFG.appId, "X-LC-Key":RANK_CFG.appKey, "Content-Type":"application/json" };
+}
+
+/* 统一网络层：小游戏走宿主 request，网页走 fetch */
+function netReq(o,cb){
+  const api=HOST.api, url=o.url, method=o.method||"GET", headers=o.headers||{}, body=o.body||null;
+  if(PLATFORM!=="web" && api && typeof api.request==="function"){
+    const cfg={ url:url, method:method, timeout:8000,
+      success:function(r){ cb(null,r.data); },
+      fail:function(e){ cb(new Error((e&&(e.errMsg||e.errorMessage))||"网络错误"),null); } };
+    if(body) cfg.data=body;
+    if(IS_ALIPAY) cfg.headers=headers; else cfg.header=headers;
+    try{ api.request(cfg); }catch(e){ cb(e,null); }
+    return;
+  }
+  if(typeof fetch==="function"){
+    fetch(url,{ method:method, headers:headers, body:body?JSON.stringify(body):undefined })
+      .then(function(res){ return res.text().then(function(txt){
+        let d=null; try{ d=JSON.parse(txt); }catch(e){ d=txt; }
+        if(res.ok) cb(null,d); else cb(new Error("HTTP "+res.status),d);
+      }); })
+      .catch(function(e){ cb(e,null); });
+    return;
+  }
+  cb(new Error("当前环境没有网络能力"),null);
+}
+
+function rankNorm(d){
+  const rows=(d&&d.results)||[];
+  const map={}, out=[];
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i]; if(!r) continue;
+    const uid=r.uid||r.objectId||("x"+i);
+    const it={ id:uid, n:String(r.name||"神秘玩家").slice(0,10),
+      s:+r.score||0, st:+r.star||0, f:+r.fish||0, c:+r.combo||0, t:+r.at||0 };
+    if(!map[uid]||map[uid].s<it.s) map[uid]=it;
+  }
+  for(const k in map) out.push(map[k]);
+  out.sort(function(a,b){ return b.s-a.s||b.st-a.st; });
+  return out;
+}
+
+function rankFetch(force){
+  if(!rankOn()) return;
+  const now=Date.now();
+  if(Rank.state==="loading") return;
+  if(!force && Rank.state==="ok" && now-Rank.at<15000) return;
+  Rank.state="loading"; Rank.err="";
+  netReq({ url:rankBase()+"/classes/"+RANK_CFG.cls+"?order=-score&limit="+RANK_CFG.limit+
+      "&keys=uid,name,score,star,fish,combo,at", headers:rankHeaders() },
+    function(err,data){
+      if(err){ Rank.state="err"; Rank.err=String((err&&err.message)||err); return; }
+      Rank.list=rankNorm(data); Rank.state="ok"; Rank.at=now;
+    });
+}
+
+/* 提交：一个 uid 只留一行（objectId 固定成 uid，已存在就 PUT 覆盖） */
+function rankSubmit(force){
+  if(!rankOn()) return;
+  const r=saveRecText(), s=(save.catches||0);
+  if(!force && s<=(save.ranked||0)) return;
+  const body={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
+    star:r.starSum, fish:r.catches, combo:r.combo, at:Date.now() };
+  const base=rankBase()+"/classes/"+RANK_CFG.cls;
+  netReq({ url:base, method:"POST", headers:rankHeaders(),
+      body:{ objectId:save.uid, uid:body.uid, name:body.name, score:body.score,
+             star:body.star, fish:body.fish, combo:body.combo, at:body.at } },
+    function(err){
+      if(!err){ save.ranked=s; persist(); return; }
+      netReq({ url:base+"/"+save.uid, method:"PUT", headers:rankHeaders(), body:body },
+        function(e2){ if(!e2){ save.ranked=s; persist(); } });
+    });
+}
+
+function rankMyPos(){
+  if(!save.uid) return 0;
+  for(let i=0;i<Rank.list.length;i++) if(Rank.list[i].id===save.uid) return i+1;
+  return 0;
+}
+
+let rankSent=false, rankEmpty=0, rankT=0;
+
+function openRank(){
+  Scene="rank"; rankT=0; rankSent=false; rankEmpty=0;
+  rankInit();
+  Rank.tab = rankOn() ? 0 : (WX&&WX.getOpenDataContext ? 1 : 0);
+  rankFetch(true);
+}
+
+function drawTab(x,y,w,h,label,on,fn){
+  HITS.push({x:x,y:y,w:w,h:h,fn:fn});
+  ctx.save();
+  ctx.beginPath(); rr(ctx,x,y,w,h,h*.5);
+  ctx.fillStyle=on?P.orange:"rgba(36,28,24,.06)"; ctx.fill();
+  ctx.lineWidth=on?3:2.5; ctx.strokeStyle=on?P.ink:"rgba(36,28,24,.28)"; ctx.stroke();
+  ctx.font=(on?"900 ":"800 ")+Math.round(h*.40)+"px "+FONT;
+  ctx.fillStyle=on?"#FFF6E8":"rgba(36,28,24,.62)";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText(label,x+w/2,y+h/2+1);
+  ctx.restore();
+}
+
 function drawRank(dt){
   HITS.length=0;
   ctx.fillStyle="#FDF6E8"; ctx.fillRect(0,0,W,H);
 
   ctx.save();
-  ctx.beginPath(); ctx.arc(W/2,56,25,0,TAU);
+  ctx.beginPath(); ctx.arc(W/2,44,22,0,TAU);
   ctx.fillStyle=P.gold; ctx.fill(); ctx.lineWidth=3; ctx.strokeStyle=P.ink; ctx.stroke();
-  ctx.font="24px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillStyle=P.ink; ctx.fillText("★",W/2,57);
+  ctx.font="21px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillStyle=P.ink; ctx.fillText("★",W/2,45);
   ctx.restore();
-  sticker("好友排行榜",W/2,126,Math.min(W*.10,34),P.orange);
-  ctx.save();
-  ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.font="700 12px "+FONT;
-  ctx.fillStyle="rgba(36,28,24,.55)";
-  ctx.fillText("抢到的鱼越多，名次越前（好友榜）",W/2,158);
-  ctx.restore();
+  sticker("排行榜",W/2,104,Math.min(W*.105,32),P.orange);
 
-  /* 我的成绩（置顶，本地数据，永远准） */
-  const r=saveRecText();
-  const cw=Math.min(W-28,440), cx=(W-cw)/2, cy=180, chh=64;
+  const cw=Math.min(W-28,440), cx=(W-cw)/2;
+  const r=saveRecText(), cy=126, chh=62;
   uiCard(cx,cy,cw,chh);
-  drawCatChip(cx+38,cy+chh/2,save.catSkin);
+  drawCatChip(cx+34,cy+chh/2,save.catSkin);
+
+  const pos=rankMyPos();
   ctx.save();
-  ctx.textAlign="left"; ctx.textBaseline="middle";
-  ctx.font="900 13px "+FONT; ctx.fillStyle=P.ink;
-  ctx.fillText("我的成绩",cx+64,cy+18);
-  ctx.font="800 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-  ctx.fillText("最高连击 ×"+r.combo+" · 通关 "+r.wins+" 次",cx+64,cy+40);
-  ctx.textAlign="right";
-  ctx.font="900 12px "+FONT; ctx.fillStyle=P.orange;
-  ctx.fillText("★ "+r.starSum+"  鱼 "+r.catches,cx+cw-16,cy+40);
+  ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText(String(save.nick||"抓鱼小猫"),cx+58,cy+17);
+  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
+  ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 连击 ×"+r.combo,cx+58,cy+38);
+  ctx.textAlign="right"; ctx.font="900 11px "+FONT;
+  ctx.fillStyle = rankOn() ? (pos?P.orange:"rgba(36,28,24,.35)") : "rgba(36,28,24,.35)";
+  ctx.fillText(rankOn() ? (pos?("全服第 "+pos):"尚未上榜") : "在线榜未开",cx+cw-60,cy+38);
   ctx.restore();
 
-  /* 好友榜 */
+  const bw=44,bh=25,bx=cx+cw-bw-10,by=cy+(chh-bh)/2;
+  ctx.save(); ctx.beginPath(); rr(ctx,bx,by,bw,bh,8);
+  ctx.fillStyle="rgba(36,28,24,.06)"; ctx.fill();
+  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.30)"; ctx.stroke();
+  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.62)";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText("改名",bx+bw/2,by+bh/2+0.5); ctx.restore();
+  HITS.push({x:bx,y:by,w:bw,h:bh,fn:function(){ Sfx.step(); rankRename(); }});
+
+  const ty=cy+chh+12, th=34, tw=(cw-6)/2;
+  drawTab(cx,ty,tw,th,"全服榜",Rank.tab===0,function(){
+    if(!rankOn()){ Sfx.step(); toast("在线榜还没开通"); return; }
+    Sfx.step(); Rank.tab=0; rankFetch(true);
+  });
+  drawTab(cx+tw+6,ty,tw,th,"好友榜",Rank.tab===1,function(){ Sfx.step(); Rank.tab=1; rankSent=false; });
+
+  const x=cx, y=ty+th+10, w=cw, h=H-y-72;
+  if(Rank.tab===0) drawRankOnline(x,y,w,h,dt);
+  else drawRankFriends(x,y,w,h,dt);
+
+  uiBtn("返回小院",cx,y+h+10,cw,42,function(){ Sfx.back(); Scene="home"; },false);
+}
+
+function drawRankOnline(x,y,w,h,dt){
+  ctx.save();
+  ctx.beginPath(); rr(ctx,x,y,w,h,18); ctx.fillStyle=P.paper; ctx.fill(); ctx.clip();
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+
+  if(!rankOn()){
+    ctx.font="900 14px "+FONT; ctx.fillStyle="rgba(36,28,24,.62)";
+    ctx.fillText("全服榜还没开通",x+w/2,y+h/2-26);
+    ctx.font="700 11.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+    ctx.fillText("开通后能看到所有玩家的抓鱼成绩",x+w/2,y+h/2+2);
+    ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
+    ctx.fillText("开发者：填游戏里 RANK_CFG 的 AppID / AppKey",x+w/2,y+h/2+30);
+  }else if(Rank.state==="loading"){
+    ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+    ctx.fillText("正在拉取全服成绩…",x+w/2,y+h/2);
+  }else if(Rank.state==="err"){
+    ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
+    ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-14);
+    ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
+    ctx.fillText("点这里重试",x+w/2,y+h/2+12);
+    HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); rankFetch(true); }});
+  }else if(!Rank.list.length){
+    ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
+    ctx.fillText("全服榜还是空的，你就是第一个",x+w/2,y+h/2-10);
+    ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
+    ctx.fillText("先抢几条鱼再回来看看",x+w/2,y+h/2+14);
+  }else{
+    const rows=Rank.list;
+    const rowH=Math.min(54,Math.max(42,h/9));
+    const max=Math.min(rows.length,Math.floor((h-8)/rowH));
+    const pad=10;
+    for(let i=0;i<max;i++){
+      const p=rows[i], ry=y+4+i*rowH, mine=(p.id===save.uid);
+      if(mine){
+        ctx.beginPath(); rr(ctx,x+6,ry+2,w-12,rowH-4,12);
+        ctx.fillStyle="rgba(232,118,60,.14)"; ctx.fill();
+      }else if(i%2===0){
+        ctx.beginPath(); rr(ctx,x+6,ry+2,w-12,rowH-4,12);
+        ctx.fillStyle="rgba(36,28,24,.045)"; ctx.fill();
+      }
+      const rankColor = i===0?"#C98A1E":(i===1?"#8C8C8C":(i===2?"#B4713A":"rgba(36,28,24,.42)"));
+      ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.font=(i<3?"900 ":"800 ")+(i<3?15:13)+"px "+FONT;
+      ctx.fillStyle=rankColor;
+      ctx.fillText(String(i+1),x+pad+14,ry+rowH/2);
+
+      const nameX=x+pad+34;
+      ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
+      ctx.fillText(p.n,nameX,ry+rowH/2-7);
+      ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+      ctx.fillText("★"+p.st+" · 连击 ×"+p.c, nameX, ry+rowH/2+9);
+
+      ctx.textAlign="right"; ctx.font="900 13.5px "+FONT; ctx.fillStyle=P.orange;
+      ctx.fillText("鱼 "+p.s, x+w-pad-4, ry+rowH/2);
+    }
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
+    ctx.fillText("按累计抓鱼排名 · 每局结束自动上传",x+w/2,y+h-10);
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath(); rr(ctx,x,y,w,h,18);
+  ctx.lineWidth=3; ctx.strokeStyle=P.ink; ctx.stroke();
+  ctx.restore();
+}
+
+function drawRankFriends(x,y,w,h,dt){
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
-  const w=cw, x=cx, y=cy+chh+12, h=H-y-78;
   const sc=odc?odc.canvas:null;
   const ready=!!(sc&&sc.width);
 
@@ -4763,16 +4997,16 @@ function drawRank(dt){
   else{
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="700 13px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-    ctx.fillText(Native.on?"点这里打开 Game Center 排行榜":(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版看不了好友榜":"排行榜要在微信里打开"))),x+w/2,y+h/2-10);
+    ctx.fillText(Native.on?"点这里打开 Game Center 排行榜":(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版看不了好友榜":"排行榜要在微信里打开"))),x+w/2,y+h/2-14);
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.35)";
-    ctx.fillText(Native.on?"好友榜由 Apple Game Center 提供":(PLATFORM==="web"?"在微信/抖音小游戏里打开才有人比":"好友玩过之后这里就有名次了"),x+w/2,y+h/2+12);
+    ctx.fillText(Native.on?"好友榜由 Apple Game Center 提供":(PLATFORM==="web"?"去微信里打开，好友成绩才看得到":"好友玩过之后这里就有名次了"),x+w/2,y+h/2+10);
+    ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.28)";
+    ctx.fillText("好友榜按星星数排名",x+w/2,y+h/2+32);
     if(Native.on) HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); Native.gcShow(); }});
   }
   ctx.restore();
   ctx.beginPath(); rr(ctx,x,y,w,h,18);
   ctx.lineWidth=3; ctx.strokeStyle=P.ink; ctx.stroke();
-
-  uiBtn("返回小院",cx,y+h+12,cw,44,function(){ Sfx.back(); Scene="home"; },false);
 }
 
 /* ===================== 主循环 ===================== */
@@ -4857,6 +5091,7 @@ function render(dt){
 /* ===================== 启动 ===================== */
 function boot(){
   loadSave();
+  rankInit();
   layout();
   if (PLATFORM === "web") webRelayout(true);
   Sfx.setMuted(!!save.muted);
