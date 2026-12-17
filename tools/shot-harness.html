@@ -201,6 +201,8 @@ try{
           if (q.get("ranthttp")) RANK_CFG.http.base = q.get("ranthttp");
           save.nick = q.get("nick") || save.nick || "抓鱼小猫";
           save.uid = q.get("uid") || "u_test";
+          save.nickSet = 1;
+          save.avatar = q.get("avatar") || save.avatar || "p0";
           save.catches = +(q.get("catches") || 37);
           save.bestCombo = +(q.get("combo") || 9);
           save.stars = {1:3,2:3,3:2,4:1};
@@ -256,6 +258,8 @@ try{
         }
         if (sc === "map") save.maxLevel = 7;
         if (sc === "shop") { save.bones = 260; }
+        /* boot 里的资料引导可能比本脚本晚一步弹出，收尾时强制回目标界面 */
+        if (sc === "rank") setTimeout(function(){ try{ Scene = "rank"; profileFrom = "home"; }catch(e){} }, 450);
         Game.timeScale = 0;
       }
     }catch(e){ document.title = "ERR:" + e.message; }

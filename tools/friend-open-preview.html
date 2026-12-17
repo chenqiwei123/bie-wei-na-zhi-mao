@@ -51,7 +51,9 @@
     s.src = '../src/open-data/wechat.js';
     s.onload = function(){
       cv.width = 390 * 2; cv.height = 500 * 2;
-      msgCb({type:'show', key:'best', keys:['best','time','meta'], nick:'抓鱼小猫734', w:390, h:500, dpr:2});
+      msgCb({type:'show', key:'best', keys:['best','time','meta'], nick:'抓鱼小猫734',
+        me:{ n:'抓鱼小猫734', st:20, sec:363, fish:57, done:8, a:'p0' },
+        w:390, h:500, dpr:2});
     };
     document.body.appendChild(s);
   });

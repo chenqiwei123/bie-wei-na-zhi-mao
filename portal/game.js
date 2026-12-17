@@ -1176,7 +1176,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.7.1","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.7.2","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -3094,7 +3094,8 @@ function uploadScore(){
     { key:"best", value:JSON.stringify({ wxgame:{ score:r.starSum, update_time:now } }) },
     { key:"time", value:JSON.stringify({ wxgame:{ score:r.timeSum, update_time:now } }) }
   ];
-  if(save.nick) kv.push({ key:"meta", value:JSON.stringify({ nick:save.nick, done:r.done, combo:r.combo, fish:r.catches }) });
+  if(save.nick||save.avatar) kv.push({ key:"meta", value:JSON.stringify({ nick:save.nick||"", done:r.done, combo:r.combo, fish:r.catches,
+    av:(presetId(save.avatar)>=0?save.avatar:"") }) });
   WX.setUserCloudStorage({ KVDataList:kv, fail:function(){} });
 }
 
@@ -4970,7 +4971,7 @@ function rankSubmit(force){
   };
   if(mode==="cloud"){
     cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
-        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:save.avatar||"" },
+        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:"") },
       function(err,res){
         if(!err && res && res.ok) done(res);
       });
@@ -4981,14 +4982,14 @@ function rankSubmit(force){
     if(RANK_CFG.http&&RANK_CFG.http.key) headers["x-rank-key"]=RANK_CFG.http.key;
     netReq({ url:rankHttpBase()+"/rank", method:"POST", headers:headers,
         body:{ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
-               star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:save.avatar||"" } },
+               star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:"") } },
       function(err,res){
         if(!err && res && res.ok) done(res);
       });
     return;
   }
   const body={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
-    star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:save.avatar||"", at:Date.now() };
+    star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:""), at:Date.now() };
   const base=rankBase()+"/classes/"+RANK_CFG.cls;
   netReq({ url:base, method:"POST", headers:rankHeaders(),
       body:{ objectId:save.uid, uid:body.uid, name:body.name, score:body.score,
@@ -5125,20 +5126,123 @@ function rankAvatarImg(fileID){
   return null;
 }
 
+/* 预设头像：不方便给相册权限、或懒得挑图时用。纯代码绘制，跨端一致、不用上传。 */
+const PRESETS=[
+  { bg:"#F7B77A", fur:"#E8763C", eye:"#3A2A20", mood:"smile" },
+  { bg:"#CBD6DE", fur:"#8E9AA4", eye:"#2E3238", mood:"smile" },
+  { bg:"#F6E7C8", fur:"#E7D3AC", eye:"#4A3A28", mood:"wink"  },
+  { bg:"#5C5551", fur:"#3B3532", eye:"#F4D35E", mood:"smile" },
+  { bg:"#F3C9C1", fur:"#E09C90", eye:"#4A2E28", mood:"grin"  },
+  { bg:"#BFD8C9", fur:"#8FBCA3", eye:"#2C3A32", mood:"smile" },
+  { bg:"#C9C6E8", fur:"#9B95CE", eye:"#302C44", mood:"wink"  },
+  { bg:"#F2D7A8", fur:"#D9A55E", eye:"#3A2A14", mood:"grin"  }
+];
+function presetId(a){
+  const s=String(a||"");
+  if(s.length===2 && s.charAt(0)==="p"){
+    const n=s.charCodeAt(1)-48;
+    if(n>=0&&n<PRESETS.length) return n;
+  }
+  return -1;
+}
+
+function drawPresetAvatar(id,x,y,s){
+  const p=PRESETS[id]||PRESETS[0];
+  const cx=x+s/2, cy=y+s/2, r=s/2;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,TAU); ctx.fillStyle=p.bg; ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(cx,cy,r,0,TAU); ctx.clip();
+  /* 耳朵 */
+  ctx.fillStyle=p.fur;
+  ctx.beginPath();
+  ctx.moveTo(cx-r*.68,cy-r*.24); ctx.lineTo(cx-r*.46,cy-r*.92); ctx.lineTo(cx-r*.12,cy-r*.46); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx+r*.68,cy-r*.24); ctx.lineTo(cx+r*.46,cy-r*.92); ctx.lineTo(cx+r*.12,cy-r*.46); ctx.closePath(); ctx.fill();
+  /* 脸盘 */
+  ctx.beginPath(); ctx.ellipse(cx,cy+r*.16,r*.66,r*.58,0,0,TAU); ctx.fill();
+  /* 眼睛 */
+  ctx.strokeStyle=p.eye; ctx.fillStyle=p.eye; ctx.lineWidth=Math.max(1.6,s*.045); ctx.lineCap="round";
+  const ey=cy+r*.02, ex=r*.30;
+  const eye=function(dir){
+    if(p.mood==="wink"&&dir>0){
+      ctx.beginPath(); ctx.moveTo(cx+ex-4,ey); ctx.quadraticCurveTo(cx+ex,ey+4,cx+ex+4,ey); ctx.stroke();
+    }else{
+      ctx.beginPath(); ctx.arc(cx+dir*ex,ey,Math.max(1.8,s*.075),0,TAU); ctx.fill();
+    }
+  };
+  eye(-1); eye(1);
+  /* 鼻子 + 嘴 */
+  ctx.beginPath();
+  ctx.moveTo(cx,cy+r*.26); ctx.lineTo(cx-r*.075,cy+r*.17); ctx.lineTo(cx+r*.075,cy+r*.17); ctx.closePath();
+  ctx.fillStyle="#C0503C"; ctx.fill();
+  ctx.beginPath();
+  if(p.mood==="grin"){ ctx.moveTo(cx-r*.16,cy+r*.34); ctx.quadraticCurveTo(cx,cy+r*.60,cx+r*.16,cy+r*.34); ctx.stroke(); }
+  else { ctx.moveTo(cx-r*.10,cy+r*.36); ctx.quadraticCurveTo(cx,cy+r*.46,cx+r*.10,cy+r*.36); ctx.stroke(); }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(cx,cy,r-1,0,TAU); ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.35)"; ctx.stroke();
+  ctx.restore();
+}
+
+/* 统一入口：a 是 "p3" 这种预设，或云存储 fileID；self 时优先本机图片 */
+function drawUserAvatar(a,label,x,y,s,self){
+  const pid=presetId(a);
+  if(pid>=0){ drawPresetAvatar(pid,x,y,s); return; }
+  const img = self ? (selfAvatarImg()||(String(a||"").slice(0,8)==="cloud://"?rankAvatarImg(a):null))
+    : (a?rankAvatarImg(a):null);
+  drawRoundAvatar(img,label,x,y,s,self?"#F6D8C2":"#E8DDC8",self?"#B4542A":undefined);
+}
+
 /* 选图 → 压缩 → 落盘 → 上传 */
 function pickAvatar(){
   const api=HOST.api;
-  if(!api||typeof api.chooseImage!=="function"){ toast("这个端暂不支持从相册选头像"); return; }
-  try{
-    api.chooseImage({ count:1, sizeType:["compressed"], sourceType:["album","camera"],
-      success:function(res){
-        const p=(res&&res.tempFilePaths&&res.tempFilePaths[0])||(res&&res.apFilePaths&&res.apFilePaths[0]);
-        if(!p){ toast("没取到图片"); return; }
-        shrinkAvatar(p,applyAvatar);
-      },
-      fail:function(){}
-    });
-  }catch(e){ toast("换头像失败，稍后再试"); }
+  if(!api){ toast("这个端暂不支持选头像"); return; }
+  const afterPrivacy=function(){
+    if(typeof api.chooseMedia==="function"){
+      try{
+        api.chooseMedia({ count:1, mediaType:["image"], sizeType:["compressed"], sourceType:["album","camera"],
+          success:function(res){
+            const f=(res&&res.tempFiles&&res.tempFiles[0])||null;
+            const p=(f&&(f.tempFilePath||f.path))||"";
+            if(p) shrinkAvatar(p,applyAvatar); else toast("没取到图片");
+          },
+          fail:function(e){ fallbackChoose(e); } });
+        return;
+      }catch(e){}
+    }
+    fallbackChoose(null);
+  };
+  const fallbackChoose=function(firstErr){
+    if(typeof api.chooseImage!=="function"){
+      toast(pickHint(firstErr||{errMsg:"当前版本不支持相册选图"}));
+      return;
+    }
+    try{
+      api.chooseImage({ count:1, sizeType:["compressed"], sourceType:["album","camera"],
+        success:function(res){
+          const p=(res&&res.tempFilePaths&&res.tempFilePaths[0])||(res&&res.apFilePaths&&res.apFilePaths[0]);
+          if(p) shrinkAvatar(p,applyAvatar); else toast("没取到图片");
+        },
+        fail:function(e){ toast(pickHint(e||firstErr||{})); } });
+    }catch(e){ toast("选图失败："+((e&&e.message)||"未知错误")); }
+  };
+
+  /* 微信隐私协议：没同意过相册权限时，接口会直接失败，先申请一次 */
+  if(typeof api.requirePrivacyAuthorize==="function"){
+    try{
+      api.requirePrivacyAuthorize({ success:afterPrivacy, fail:function(e){ toast(pickHint(e||{})); } });
+      return;
+    }catch(e){}
+  }
+  afterPrivacy();
+}
+
+/* 把失败原因翻成人话，并给出下一步该去哪配 */
+function pickHint(e){
+  const m=String((e&&(e.errMsg||e.errmsg||e.message))||"");
+  if(/privacy|scope|隐私/i.test(m)) return "先在微信后台「设置→服务内容声明→用户隐私保护指引」勾选“选中的照片或视频信息”";
+  if(/cancel/i.test(m)) return "";
+  if(/auth|deny|denied/i.test(m)) return "相册权限被拒绝了，可在系统设置里打开";
+  return m?("选图失败："+m.slice(0,40)):"选图失败，先挑一个预设头像吧";
 }
 
 function shrinkAvatar(path,cb){
@@ -5167,6 +5271,7 @@ function shrinkAvatar(path,cb){
 
 function applyAvatar(tmpPath){
   const useLocal=function(p){
+    save.avatar="local";           /* 先让本机立刻显示，上传成功后再换成 fileID */
     save.avatarPath=p; persist();
     const img=makeImg();
     if(img){ img.onload=function(){ avImgs[p]=img; }; img.src=p; }
@@ -5197,6 +5302,13 @@ function pushAvatar(localPath){
       rankSubmit(true); rankFetch(true);
     },
     fail:function(){ toast("头像上传失败，先存在本机"); } });
+}
+
+/* 挑一个预设头像：不用相册权限，立刻上榜 */
+function setPresetAvatar(i){
+  save.avatar="p"+i; save.avatarPath=""; persist();
+  Sfx.coin(); toast("头像已换");
+  rankSubmit(true); rankFetch(true);
 }
 
 /* 圆形头像绘制：没图就画名字首字 */
@@ -5243,34 +5355,61 @@ function drawProfile(dt){
   HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
   ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
 
-  const cw=Math.min(W-40,400), ch=360, cx=(W-cw)/2, cy=Math.max(52,(H-ch)/2);
+  const cw=Math.min(W-40,400), ch=372, cx=(W-cw)/2, cy=Math.max(38,(H-ch)/2);
   uiCard(cx,cy,cw,ch);
 
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 "+Math.min(20,Math.round(cw*.055))+"px "+FONT; ctx.fillStyle=P.ink;
-  ctx.fillText("让好友认出你",cx+cw/2,cy+34);
+  ctx.fillText("让好友认出你",cx+cw/2,cy+30);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-  ctx.fillText("头像和昵称会出现在排行榜上",cx+cw/2,cy+56);
+  ctx.fillText("头像和昵称会出现在排行榜上",cx+cw/2,cy+50);
 
-  /* 头像 */
-  const s=96, ax=cx+cw/2-s/2, ay=cy+72;
-  const img=selfAvatarImg();
-  drawRoundAvatar(img,String(save.nick||"猫").slice(0,1),ax,ay,s,"#F6D8C2","#B4542A");
+  /* 大头像 */
+  const s=88, ax=cx+cw/2-s/2, ay=cy+62;
+  drawUserAvatar(save.avatar,String(save.nick||"猫").slice(0,1),ax,ay,s,true);
   /* 右下角小相机徽标 */
   ctx.save();
-  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-10,15,0,TAU);
+  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-9,14,0,TAU);
   ctx.fillStyle=P.orange; ctx.fill();
   ctx.lineWidth=2.5; ctx.strokeStyle=P.ink; ctx.stroke();
-  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-10,5.5,0,TAU);
+  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-9,5,0,TAU);
   ctx.fillStyle="#FFF6E8"; ctx.fill();
   ctx.restore();
-  HITS.push({x:ax-8,y:ay-8,w:s+16,h:s+16,fn:function(){ Sfx.step(); pickAvatar(); }});
+  HITS.push({x:ax-6,y:ay-6,w:s+12,h:s+12,fn:function(){ Sfx.step(); pickAvatar(); }});
 
-  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-  ctx.fillText("点头像，从相册选一张",cx+cw/2,ay+s+16);
+  /* 预设头像一排：相册打不开时也能马上有个头像 */
+  const ps=29, gap=6, total=(PRESETS.length+1)*ps+PRESETS.length*gap;
+  let px=cx+(cw-total)/2, py=ay+s+14;
+  for(let i=0;i<PRESETS.length;i++){
+    const on=presetId(save.avatar)===i;
+    ctx.save();
+    if(on){
+      ctx.beginPath(); ctx.arc(px+ps/2,py+ps/2,ps/2+3,0,TAU);
+      ctx.lineWidth=3; ctx.strokeStyle=P.orange; ctx.stroke();
+    }
+    ctx.restore();
+    drawPresetAvatar(i,px,py,ps);
+    (function(idx,x0){
+      HITS.push({x:x0-2,y:py-2,w:ps+4,h:ps+4,fn:function(){ Sfx.step(); setPresetAvatar(idx); }});
+    })(i,px);
+    px+=ps+gap;
+  }
+  /* 最后一格：从相册选 */
+  ctx.save();
+  ctx.beginPath(); ctx.arc(px+ps/2,py+ps/2,ps/2,0,TAU);
+  ctx.fillStyle="rgba(36,28,24,.06)"; ctx.fill();
+  ctx.lineWidth=2; ctx.setLineDash&&ctx.setLineDash([3,3]);
+  ctx.strokeStyle="rgba(36,28,24,.4)"; ctx.stroke();
+  if(ctx.setLineDash) ctx.setLineDash([]);
+  ctx.font="900 16px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText("+",px+ps/2,py+ps/2+1);
+  ctx.restore();
+  HITS.push({x:px,y:py,w:ps,h:ps,fn:function(){ Sfx.step(); pickAvatar(); }});
 
   /* 昵称 */
-  const ny=ay+s+42;
+  const ny=py+ps+26;
+  ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
   const nw=64, nh=24, nx=cx+cw/2-nw/2, nyy=ny+14;
@@ -5325,8 +5464,7 @@ function drawRank(dt){
   const r=saveRecText(), cy=126, chh=62;
   uiCard(cx,cy,cw,chh);
   /* 有自定义头像就画头像，没有才用猫头 chip */
-  const meImg=selfAvatarImg();
-  if(meImg) drawRoundAvatar(meImg,"",cx+12,cy+8,46,"#F6D8C2");
+  if(save.avatar||save.avatarPath) drawUserAvatar(save.avatar,"",cx+12,cy+8,46,true);
   else drawCatChip(cx+34,cy+chh/2,save.catSkin);
 
   const pos=Rank.myRank||rankMyPos();
@@ -5463,8 +5601,7 @@ function drawRankOnline(x,y,w,h,dt){
 
       /* 头像：有自定义图就用，没有画首字 */
       const avX=x+pad+26, avY=ry+(rowH-avS)/2;
-      const avImg=mine?selfAvatarImg():(avatar?rankAvatarImg(avatar):null);
-      drawRoundAvatar(avImg,name.slice(0,1),avX,avY,avS,mine?"#F6D8C2":"#E8DDC8",mine?"#B4542A":undefined);
+      drawUserAvatar(mine?(save.avatar||save.avatarPath):avatar,name.slice(0,1),avX,avY,avS,mine);
 
       const nameX=avX+avS+8;
       const rightW=64;
@@ -5498,7 +5635,7 @@ function drawRankOnline(x,y,w,h,dt){
       ctx.beginPath(); ctx.moveTo(x+18,ry); ctx.lineTo(x+w-18,ry); ctx.stroke();
       if(ctx.setLineDash) ctx.setLineDash([]); ctx.restore();
       rankRow(max+1,myRank,String(mr.n||save.nick||"抓鱼小猫"),
-        (+mr.st||rr2.starSum),(+mr.sec||rr2.timeSum),(+mr.s||save.catches),true,ry+6,mr.a);
+        (+mr.st||rr2.starSum),(+mr.sec||rr2.timeSum),(+mr.s||save.catches),true,ry+6,(mr.a||save.avatar));
     }else{
       ctx.textAlign="center"; ctx.textBaseline="middle";
       if(Rank.stale && Rank.err){
@@ -5529,7 +5666,10 @@ function drawRankFriends(x,y,w,h,dt){
   const ready=!!(sc&&sc.width);
 
   if(odc){
-    const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),w:w,h:h,dpr:DPR};
+    const rr3=saveRecText();
+    const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),
+      me:{ n:String(save.nick||"我"), st:rr3.starSum, sec:rr3.timeSum, fish:rr3.catches, done:rr3.done, a:(presetId(save.avatar)>=0?save.avatar:"") },
+      w:w,h:h,dpr:DPR};
     if(!rankSent){ odc.postMessage(msg); rankSent=true; rankEmpty=0; }
     else if(!ready){
       rankEmpty+=dt;

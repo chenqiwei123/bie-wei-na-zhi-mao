@@ -13,7 +13,7 @@ const INK = '#241C18'
 const ORANGE = '#E8763C'
 const GOLD = '#C98A1E'
 
-let view = { w: 300, h: 420, dpr: 1, keys: ['best', 'time', 'meta'], nick: '' }
+let view = { w: 300, h: 420, dpr: 1, keys: ['best', 'time', 'meta'], nick: '', me: null }
 let friends = []        // 好友行（含自己）
 let own = null          // 自己的行
 let avatars = {}        // avatarUrl -> Image | 'loading'
@@ -24,6 +24,7 @@ wx.onMessage(function (msg) {
   view.h = msg.h || 420
   view.dpr = msg.dpr || 1
   view.nick = msg.nick || view.nick || ''
+  if (msg.me) view.me = msg.me
   if (msg.keys && msg.keys.length) view.keys = msg.keys
   if (msg.key) view.keys = [msg.key, 'time', 'meta']
 
@@ -35,6 +36,18 @@ wx.onMessage(function (msg) {
 
   load()
 })
+
+/* 主域直接把自己的成绩塞过来：开放数据域读自己托管数据在部分基础库上会返回空，
+   这条通道保证"好友榜里一定有自己"，而且数值和本机存档一致。 */
+function meRow() {
+  const m = view.me
+  if (!m) return null
+  return {
+    name: view.nick || m.n || '我',
+    avatar: '', av: String(m.a || ''), star: num(m.st, 0), sec: num(m.sec, 0),
+    fish: num(m.fish, 0), done: num(m.done, 0), self: true
+  }
+}
 
 function load() {
   const keys = view.keys
@@ -49,27 +62,45 @@ function load() {
     fail: fail
   })
 
-  // 自己：开放数据域里可以读自己的托管数据
+  // 自己：优先主域传来的成绩，其次读自己的托管数据，两者取"更完整"的那份
   if (typeof wx.getUserCloudStorage === 'function') {
     wx.getUserCloudStorage({
       keyList: keys,
       success: function (res) {
         const kv = (res && res.KVDataList) || []
-        own = toRow({ nickname: view.nick || '我', avatarUrl: '', KVDataList: kv }, true)
+        const fromKv = toRow({ nickname: view.nick || '我', avatarUrl: '', KVDataList: kv }, true)
+        const fromHost = meRow()
+        own = pickOwn(fromKv, fromHost)
         done()
       },
-      fail: fail
+      fail: function () { own = meRow(); done() }
     })
   } else {
-    own = null
+    own = meRow()
     done()
+  }
+}
+
+/* 托管数据可能是空的（没上传成功/旧版本），主域数据是准的，谁有成绩用谁 */
+function pickOwn(fromKv, fromHost) {
+  const a = fromKv, b = fromHost
+  if (!a || (!a.star && !a.sec && !a.fish)) return b || a
+  if (!b) return a
+  return {
+    name: b.name || a.name,
+    avatar: '',
+    star: Math.max(a.star, b.star),
+    sec: (a.sec && b.sec) ? Math.min(a.sec, b.sec) : (a.sec || b.sec),
+    fish: Math.max(a.fish, b.fish),
+    done: Math.max(a.done, b.done),
+    self: true
   }
 }
 
 /* KV → 行数据。best=星星数；time=累计最快用时（秒）；meta=自定义昵称/鱼数/关卡数 */
 function toRow(p, isSelf) {
   const kv = p.KVDataList || []
-  let star = 0, sec = 0, fish = 0, done = 0, nick = ''
+  let star = 0, sec = 0, fish = 0, done = 0, nick = '', av = ''
   for (let i = 0; i < kv.length; i++) {
     const k = kv[i] && kv[i].key
     let v = null
@@ -77,12 +108,12 @@ function toRow(p, isSelf) {
     if (!v) continue
     if (k === 'best') star = num(v.wxgame && v.wxgame.score, v.score)
     else if (k === 'time') sec = num(v.wxgame && v.wxgame.score, v.score)
-    else if (k === 'meta') { nick = v.nick || ''; fish = num(v.fish, 0); done = num(v.done, 0) }
+    else if (k === 'meta') { nick = v.nick || ''; fish = num(v.fish, 0); done = num(v.done, 0); av = (v.av || '') }
   }
   return {
     name: (isSelf ? (view.nick || nick || p.nickname || '玩家') : (nick || p.nickname || '玩家')),
     avatar: isSelf ? '' : (p.avatarUrl || ''),
-    star: star, sec: sec, fish: fish, done: done,
+    star: star, sec: sec, fish: fish, done: done, av: av,
     self: !!isSelf
   }
 }
@@ -91,12 +122,14 @@ function num(v, d) { v = +v; return isFinite(v) ? v : (d || 0) }
 
 function merge() {
   const out = friends.slice()
-  if (own && (own.star > 0 || own.sec > 0 || own.fish > 0)) {
+  const me = own || meRow()
+  if (me && me.name) {
+    own = me
     // 好友列表里若已经带了自己（部分基础库会带上），按 昵称 + 星星 去重
     for (let i = out.length - 1; i >= 0; i--) {
-      if (out[i].name === own.name && out[i].star === own.star) { out.splice(i, 1); break }
+      if (out[i].name === me.name && out[i].star === me.star) { out.splice(i, 1); break }
     }
-    out.push(own)
+    out.push(me)
   }
   out.sort(cmp)
   friends = out
@@ -180,7 +213,9 @@ function draw() {
 
   // 底部：把自己和上一名的差距写在明面上，制造"再打一关就能反超"的冲动
   const me = findSelf(list)
-  if (me && me.rank > max) {
+  if (list.length === 1 && list[0].self) {
+    drawText('好友榜现在只有你，分享出去抢鱼', w / 2, h - 13, 10.5, 'rgba(36,28,24,.40)', 'center', '700')
+  } else if (me && me.rank > max) {
     drawText('你排第 ' + me.rank + ' 名 · ' + (me.gapStar > 0 ? '再攒 ' + me.gapStar + ' 颗星追上前面' : '追上前面只差一点用时'),
       w / 2, h - 13, 10.5, 'rgba(232,118,60,.95)', 'center', '900')
   } else if (me && me.rank > 1) {
@@ -202,8 +237,59 @@ function findSelf(list) {
   return null
 }
 
+/* 预设头像（和主域同一套配色，id 存在 meta.av 里，好友也看得见） */
+const PRESETS=[
+  { bg:'#F7B77A', fur:'#E8763C', eye:'#3A2A20', mood:'smile' },
+  { bg:'#CBD6DE', fur:'#8E9AA4', eye:'#2E3238', mood:'smile' },
+  { bg:'#F6E7C8', fur:'#E7D3AC', eye:'#4A3A28', mood:'wink'  },
+  { bg:'#5C5551', fur:'#3B3532', eye:'#F4D35E', mood:'smile' },
+  { bg:'#F3C9C1', fur:'#E09C90', eye:'#4A2E28', mood:'grin'  },
+  { bg:'#BFD8C9', fur:'#8FBCA3', eye:'#2C3A32', mood:'smile' },
+  { bg:'#C9C6E8', fur:'#9B95CE', eye:'#302C44', mood:'wink'  },
+  { bg:'#F2D7A8', fur:'#D9A55E', eye:'#3A2A14', mood:'grin'  }
+]
+function presetId(a){
+  const s=String(a||'')
+  if(s.length===2 && s.charAt(0)==='p'){
+    const n=s.charCodeAt(1)-48
+    if(n>=0&&n<PRESETS.length) return n
+  }
+  return -1
+}
+function drawPreset(id,x,y,s){
+  const p=PRESETS[id]||PRESETS[0]
+  const cx=x+s/2, cy=y+s/2, r=s/2
+  ctx.save()
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fillStyle=p.bg; ctx.fill()
+  ctx.save(); ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.clip()
+  ctx.fillStyle=p.fur
+  ctx.beginPath(); ctx.moveTo(cx-r*.68,cy-r*.24); ctx.lineTo(cx-r*.46,cy-r*.92); ctx.lineTo(cx-r*.12,cy-r*.46); ctx.closePath(); ctx.fill()
+  ctx.beginPath(); ctx.moveTo(cx+r*.68,cy-r*.24); ctx.lineTo(cx+r*.46,cy-r*.92); ctx.lineTo(cx+r*.12,cy-r*.46); ctx.closePath(); ctx.fill()
+  ctx.beginPath(); ctx.ellipse(cx,cy+r*.16,r*.66,r*.58,0,0,Math.PI*2); ctx.fill()
+  ctx.strokeStyle=p.eye; ctx.fillStyle=p.eye; ctx.lineWidth=Math.max(1.2,s*.045); ctx.lineCap='round'
+  const ey=cy+r*.02, ex=r*.30
+  for(let d=-1;d<=1;d+=2){
+    if(p.mood==='wink'&&d>0){
+      ctx.beginPath(); ctx.moveTo(cx+ex-s*.09,ey); ctx.quadraticCurveTo(cx+ex,ey+s*.09,cx+ex+s*.09,ey); ctx.stroke()
+    }else{
+      ctx.beginPath(); ctx.arc(cx+d*ex,ey,Math.max(1.3,s*.075),0,Math.PI*2); ctx.fill()
+    }
+  }
+  ctx.beginPath(); ctx.moveTo(cx,cy+r*.26); ctx.lineTo(cx-r*.075,cy+r*.17); ctx.lineTo(cx+r*.075,cy+r*.17); ctx.closePath()
+  ctx.fillStyle='#C0503C'; ctx.fill()
+  ctx.beginPath()
+  if(p.mood==='grin'){ ctx.moveTo(cx-r*.16,cy+r*.34); ctx.quadraticCurveTo(cx,cy+r*.60,cx+r*.16,cy+r*.34); ctx.stroke() }
+  else{ ctx.moveTo(cx-r*.10,cy+r*.36); ctx.quadraticCurveTo(cx,cy+r*.46,cx+r*.10,cy+r*.36); ctx.stroke() }
+  ctx.restore()
+  ctx.beginPath(); ctx.arc(cx,cy,r-1,0,Math.PI*2); ctx.lineWidth=1.8; ctx.strokeStyle='rgba(36,28,24,.30)'; ctx.stroke()
+  ctx.restore()
+}
+
 function drawAvatar(p, x, y, s) {
   const cx = x + s / 2, cy = y + s / 2
+  const pid = p.self ? presetId(p.av || (view.me && view.me.a)) : -1
+  if (pid >= 0) { drawPreset(pid, x, y, s); return }
+
   ctx.beginPath(); ctx.arc(cx, cy, s / 2, 0, Math.PI * 2)
   ctx.fillStyle = p.self ? '#F6D8C2' : '#E8DDC8'; ctx.fill()
 
