@@ -1,7 +1,9 @@
-/* 云函数 rank：全服排行榜的读写入口（v2，双维度）
-   op = "list"   拉前 N 名（含我的名次与"我离上一名差多少"）
-   op = "submit" 提交成绩（同一 openid 只留一行）
+/* 云函数 rank：全服排行榜的读写入口（v3）
+   op = "list"   拉前 N 名（含我的名次）
+   op = "submit" 提交成绩 + 昵称 + 头像（同一 openid 只留一行）
    排序口径：星星多者靠前；星星相同，用时短者靠前；再相同，鱼多者靠前。
+   性能：list 只用 2 轮数据库请求（并发 count），并带 8 秒进程内缓存，
+        反复进出排行榜不会重复打库，冷启动也不会因为多次串行查询把 3 秒超时耗光。
    集合 scores 首次调用自动创建；权限用云函数（管理员）绕过，客户端不直连数据库。 */
 const cloud = require("wx-server-sdk");
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
@@ -28,6 +30,7 @@ async function withRetry(fn) {
   }
 }
 function int(v, max) { return Math.min(max, Math.max(0, Math.floor(Number(v) || 0))); }
+function str(v, n) { return String(v == null ? "" : v).slice(0, n); }
 
 /* 成绩是否更好：星多优先；同星比用时（0 视为未知，排后面） */
 function better(a, b) {
@@ -39,20 +42,27 @@ function better(a, b) {
   return (a.score || 0) > (b.score || 0);
 }
 
-/* 名次：比我强的有多少人 + 1 */
+/* 名次：比我强的有多少人 + 1（三次 count 并发，尽量少占用超时预算） */
 async function rankOf(row) {
   const star = row.star || 0, sec = row.sec || 0, score = row.score || 0;
-  let n = 0;
-  const c1 = await withRetry(() => db.collection(COL).where({ star: _.gt(star) }).count());
-  n += c1.total || 0;
+  /* 同星同用时的人才比鱼数；之前只按 star+score 会把"同星但更快"的人算两遍 */
+  const tie = sec > 0 ? { star: star, sec: sec, score: _.gt(score) }
+                      : { star: star, score: _.gt(score) };
+  const jobs = [
+    withRetry(() => db.collection(COL).where({ star: _.gt(star) }).count()),
+    withRetry(() => db.collection(COL).where(tie).count())
+  ];
   if (sec > 0) {
-    const c2 = await withRetry(() => db.collection(COL).where({ star: star, sec: _.gt(0).and(_.lt(sec)) }).count());
-    n += c2.total || 0;
+    jobs.push(withRetry(() => db.collection(COL).where({ star: star, sec: _.gt(0).and(_.lt(sec)) }).count()));
   }
-  const c3 = await withRetry(() => db.collection(COL).where({ star: star, sec: sec, score: _.gt(score) }).count());
-  n += c3.total || 0;
+  const res = await Promise.all(jobs);
+  let n = (res[0].total || 0) + (res[1].total || 0);
+  if (sec > 0) n += (res[2].total || 0);
   return n + 1;
 }
+
+/* 列表短缓存：同一实例内 8 秒复用，挡住"切页签/反复返回"造成的重复查询 */
+let listCache = { key: "", at: 0, data: null };
 
 exports.main = async (event) => {
   await ensure();
@@ -60,38 +70,57 @@ exports.main = async (event) => {
   const op = (event && event.op) || "list";
 
   if (op === "submit") {
-    const uid = String(event.uid || OPENID || "").slice(0, 40);
-    const name = String(event.name || "抓鱼小猫").slice(0, 10);
+    const uid = str(event.uid || OPENID, 40);
+    const name = str(event.name || "抓鱼小猫", 10) || "抓鱼小猫";
+    const avatar = str(event.avatar, 200);
     const star = int(event.star, 100000);
     const sec = int(event.sec, 10000000);        /* 各关最快用时之和（秒），越小越强 */
-    const fish = int(event.fish, 100000000);
-    const combo = int(event.combo, 100000);
-    const score = int(event.score != null ? event.score : fish, 100000000); /* 兼容旧字段 */
+    const fish = int(event.fish, 1000000);
+    const combo = int(event.combo, 10000);
+    const score = int(event.score != null ? event.score : fish, 10000000); /* 兼容旧字段 */
     const at = Date.now();
 
     const mine = await withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get());
     if (mine.data && mine.data.length) {
       const old = mine.data[0];
       const cand = { star, sec, score };
-      if (better(cand, old)) {
-        await withRetry(() => db.collection(COL).doc(old._id).update({ data: { uid, name, star, sec, fish, combo, score, at } }));
+      const won = better(cand, old);
+      if (won) {
+        const patch = { uid, name, star, sec, fish, combo, score, at };
+        if (avatar) patch.avatar = avatar;
+        await withRetry(() => db.collection(COL).doc(old._id).update({ data: patch }));
       } else {
-        /* 成绩没进步也要同步昵称，改名能立刻体现在榜上 */
-        await withRetry(() => db.collection(COL).doc(old._id).update({ data: { uid, name } }));
+        /* 成绩没进步也要同步昵称/头像，改名换头像能立刻体现在榜上 */
+        const patch = { uid, name };
+        if (avatar) patch.avatar = avatar;
+        await withRetry(() => db.collection(COL).doc(old._id).update({ data: patch }));
       }
-      const merged = better(cand, old) ? cand : old;
-      const rank = await rankOf(merged);
+      const merged = won ? cand : old;
+      let rank = 0;
+      try { rank = await rankOf(merged); } catch (e) { rank = 0; }  /* 名次算不出来不影响提交成功 */
+      listCache.at = 0;
       return { ok: true, rank, star: merged.star || 0, sec: merged.sec || 0, best: merged.score || 0 };
     }
-    await withRetry(() => db.collection(COL).add({ data: { openid: OPENID, uid, name, star, sec, fish, combo, score, at } }));
-    const rank = await rankOf({ star, sec, score });
+    const doc = { openid: OPENID, uid, name, star, sec, fish, combo, score, at };
+    if (avatar) doc.avatar = avatar;
+    await withRetry(() => db.collection(COL).add({ data: doc }));
+    let rank = 0;
+    try { rank = await rankOf({ star, sec, score }); } catch (e) { rank = 0; }
+    listCache.at = 0;
     return { ok: true, rank, star, sec, best: score };
   }
 
   const limit = Math.min(Math.max(1, Math.floor(Number(event.limit) || 30)), 100);
-  const res = await withRetry(() =>
-    db.collection(COL).orderBy("star", "desc").orderBy("sec", "asc").orderBy("score", "desc").limit(limit).get());
-  const rows = (res.data || []).map((r) => ({
+  const ckey = limit + "|" + OPENID;
+  if (listCache.data && listCache.key === ckey && Date.now() - listCache.at < 8000) return listCache.data;
+
+  /* 一批并发：前 N 名 + 我自己 */
+  const [topRes, ownRes] = await Promise.all([
+    withRetry(() => db.collection(COL).orderBy("star", "desc").orderBy("sec", "asc").orderBy("score", "desc").limit(limit).get()),
+    withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get())
+  ]);
+
+  const rows = (topRes.data || []).map((r) => ({
     id: r.uid || r.openid || r._id,
     n: r.name || "神秘玩家",
     st: r.star || 0,        /* 星星 */
@@ -99,26 +128,30 @@ exports.main = async (event) => {
     s: r.score || 0,        /* 抓鱼总数 */
     f: r.fish || 0,
     c: r.combo || 0,
+    a: r.avatar || "",      /* 自定义头像（云存储 fileID） */
     t: r.at || 0,
     me: r.openid === OPENID          /* 自己那行：客户端据此高亮 + 打「我」标 */
   }));
 
   let rank = 0, mine = null, gap = 0;
-  const own = await withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get());
-  if (own.data && own.data.length) {
-    const my = own.data[0];
-    rank = await rankOf(my);
-    mine = { n: my.name || "抓鱼小猫", s: my.score || 0, st: my.star || 0, sec: my.sec || 0, c: my.combo || 0 };
+  const own = (ownRes.data || [])[0];
+  if (own) {
+    try { rank = await rankOf(own); } catch (e) { rank = 0; }
+    mine = { n: own.name || "抓鱼小猫", s: own.score || 0, st: own.star || 0, sec: own.sec || 0, c: own.combo || 0, a: own.avatar || "" };
+    /* 差距：取列表里第一个比我强的人（也就是紧邻我上方的那位） */
     if (rank > 1) {
-      /* 上一名是谁、差几颗星：给"再打一关就能反超"的具体目标 */
-      const up = await withRetry(() =>
-        db.collection(COL).where({ star: _.gte(my.star || 0) })
-          .orderBy("star", "asc").orderBy("sec", "asc").limit(50).get());
-      const list = (up.data || []).filter((r) => r.openid !== OPENID);
-      const target = list.find((r) => (r.star || 0) > (my.star || 0) || ((r.star || 0) === (my.star || 0) && (r.sec || 0) < (my.sec || 0)));
-      if (target) gap = Math.max(0, (target.star || 0) - (my.star || 0));
-      mine.upName = target ? (target.name || "神秘玩家") : "";
+      let up = null;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (r.me) continue;
+        const stronger = (r.st > mine.st) || (r.st === mine.st && mine.sec && r.sec && r.sec < mine.sec);
+        if (stronger) { up = r; break; }
+      }
+      if (up) { gap = Math.max(0, up.st - mine.st); mine.upName = up.n; }
     }
   }
-  return { ok: true, list: rows, rank, mine, gap };
+
+  const data = { ok: true, list: rows, rank, mine, gap };
+  listCache = { key: ckey, at: Date.now(), data };
+  return data;
 };

@@ -3028,6 +3028,7 @@ function endMatch(reason){
 function defaultSave(){
   return { bones:20, catSkin:"orange", foodSkin:"fish", catAct:"",
     uid:"", nick:"", ranked:0,
+    avatar:"", avatarPath:"", nickSet:0,
     stars:{}, chapterGift:{}, maxLevel:1, level:1, muted:false, places:0, tut:0,
     owned:{cat:["orange"],fish:["fish"],act:[]},
     times:{}, crownWeek:0,
@@ -3046,6 +3047,9 @@ function loadSave(){
   if(!save.owned.act) save.owned.act=[];
   if(!save.times) save.times={};
   if(!save.crownWeek) save.crownWeek=0;
+  if(!save.avatar) save.avatar="";
+  if(!save.avatarPath) save.avatarPath="";
+  if(!save.nickSet) save.nickSet=0;
   /* 旧皮肤已下架：统一迁移到唯一外观，避免出现不存在的 id */
   if(save.catSkin!=="orange") save.catSkin="orange";
   if(save.foodSkin!=="fish") save.foodSkin="fish";
@@ -4743,7 +4747,7 @@ const RANK_CFG = {
   base: ""            /* 调试用：指向本地 mock，如 http://127.0.0.1:8144/1.1 */
 };
 
-const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null, gap:0, lastRank:0 };
+const Rank = { tab:0, state:"off", err:"", list:[], at:0, myRank:0, mine:null, gap:0, lastRank:0, stale:false };
 
 function rankBase(){
   if(RANK_CFG.base) return RANK_CFG.base.replace(/\/+$/,"");
@@ -4794,7 +4798,7 @@ function rankRename(){
   const ok=function(v){
     v=String(v||"").replace(/[\s\r\n]+/g,"").slice(0,10);
     if(!v) return;
-    save.nick=v; persist(); Sfx.step();
+    save.nick=v; save.nickSet=1; persist(); Sfx.step();
     rankSubmit(true); rankFetch(true);
   };
   if(PLATFORM==="web" && typeof window!=="undefined" && window.prompt){
@@ -4862,48 +4866,88 @@ function rankMapRows(list){
     const id=String(p.id||p.uid||"");
     return { id:id, n:String(p.n||p.name||"神秘玩家").slice(0,10),
              s:+p.s||0, st:+p.st||0, sec:+p.sec||0, f:+p.f||0, c:+p.c||0, t:+p.t||0,
+             a:String(p.a||p.avatar||""),
              me:!!p.me || (!!save.uid && id===save.uid) };
   });
+}
+
+/* ---------- 榜单本地缓存：网络慢时先让你看到上次的结果，而不是干等白屏 ---------- */
+const RANK_CACHE_KEY="bfmcat_rankcache_v2";
+function rankCacheLoad(){
+  try{
+    const raw=WX.getStorageSync(RANK_CACHE_KEY);
+    if(!raw) return;
+    const d=JSON.parse(raw);
+    if(!d||!d.list||!d.list.length) return;
+    if(Date.now()-(d.at||0)>6*3600*1000) return;
+    Rank.list=d.list; Rank.myRank=+d.rank||0; Rank.mine=d.mine||null; Rank.gap=+d.gap||0;
+    Rank.state="ok"; Rank.cachedAt=d.at||0; Rank.stale=true;
+  }catch(e){}
+}
+function rankCacheSave(){
+  try{
+    if(!Rank.list||!Rank.list.length) return;
+    WX.setStorageSync(RANK_CACHE_KEY, JSON.stringify({
+      list:Rank.list.slice(0,RANK_CFG.limit), rank:Rank.myRank, mine:Rank.mine, gap:Rank.gap, at:Date.now()
+    }));
+  }catch(e){}
+}
+function rankAgo(ms){
+  const s=Math.max(1,Math.round((Date.now()-ms)/1000));
+  if(s<60) return s+" 秒前";
+  if(s<3600) return Math.round(s/60)+" 分钟前";
+  return Math.round(s/3600)+" 小时前";
 }
 
 function rankFetch(force){
   const mode=rankMode();
   if(!mode) return;
-  const now=Date.now();
   if(Rank.state==="loading") return;
-  if(!force && Rank.state==="ok" && now-Rank.at<15000) return;
+  if(!force && Rank.list.length && Date.now()-(Rank.at||0)<30000) return;
+  rankFetchGo(mode,0);
+}
+
+/* 6 秒超时 + 失败自动重试一次：云函数冷启动慢的时候不再干等 */
+function rankFetchGo(mode,attempt){
   Rank.state="loading"; Rank.err="";
+  let closed=false;
+  const timer=setTimeout(function(){ if(closed) return; closed=true; fail(new Error("请求超时")); },6000);
+
+  function ok(list,rank,mine,gap){
+    if(closed) return; closed=true; clearTimeout(timer);
+    Rank.list=rankMapRows(list);
+    Rank.myRank=+rank||0; Rank.mine=mine||null; Rank.gap=+gap||0;
+    Rank.state="ok"; Rank.at=Date.now(); Rank.cachedAt=0; Rank.stale=false;
+    rankCacheSave();
+  }
+  function fail(e){
+    if(closed) return; closed=true; clearTimeout(timer);
+    if(attempt<1){ setTimeout(function(){ rankFetchGo(mode,attempt+1); },400); return; }
+    Rank.err=String((e&&e.message)||e||"网络错误");
+    Rank.state=Rank.list.length?"ok":"err";
+    Rank.stale=Rank.list.length>0;
+  }
+
   if(mode==="cloud"){
     cloudCall({ op:"list", limit:RANK_CFG.limit }, function(err,res){
-      if(err||!res||!res.ok){
-        Rank.state="err"; Rank.err=String((err&&err.message)||(res&&res.msg)||"云函数返回异常"); return;
-      }
-      Rank.list=rankMapRows(res.list);
-      Rank.myRank=+res.rank||0;
-      Rank.mine=res.mine||null;
-      Rank.gap=+res.gap||0;
-      Rank.state="ok"; Rank.at=now;
+      if(err||!res||!res.ok){ fail(new Error((err&&err.message)||(res&&res.msg)||"云函数返回异常")); return; }
+      ok(res.list,res.rank,res.mine,res.gap);
     });
     return;
   }
   if(mode==="http"){
     netReq({ url:rankHttpBase()+"/rank?limit="+RANK_CFG.limit+"&uid="+encodeURIComponent(save.uid||"") },
       function(err,data){
-        if(err||!data||!data.ok){
-          Rank.state="err"; Rank.err=String((err&&err.message)||(data&&data.msg)||"榜单服务返回异常"); return;
-        }
-        Rank.list=rankMapRows(data.list);
-        Rank.myRank=+data.rank||0;
-        Rank.mine=data.mine||null;
-        Rank.state="ok"; Rank.at=now;
+        if(err||!data||!data.ok){ fail(new Error((err&&err.message)||(data&&data.msg)||"榜单服务返回异常")); return; }
+        ok(data.list,data.rank,data.mine,data.gap);
       });
     return;
   }
   netReq({ url:rankBase()+"/classes/"+RANK_CFG.cls+"?order=-score&limit="+RANK_CFG.limit+
       "&keys=uid,name,score,star,fish,combo,at", headers:rankHeaders() },
     function(err,data){
-      if(err){ Rank.state="err"; Rank.err=String((err&&err.message)||err); return; }
-      Rank.list=rankNorm(data); Rank.state="ok"; Rank.at=now;
+      if(err){ fail(new Error((err&&err.message)||err)); return; }
+      ok(rankNorm(data),0,null,0);
     });
 }
 
@@ -4926,7 +4970,7 @@ function rankSubmit(force){
   };
   if(mode==="cloud"){
     cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
-        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo },
+        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:save.avatar||"" },
       function(err,res){
         if(!err && res && res.ok) done(res);
       });
@@ -4937,18 +4981,18 @@ function rankSubmit(force){
     if(RANK_CFG.http&&RANK_CFG.http.key) headers["x-rank-key"]=RANK_CFG.http.key;
     netReq({ url:rankHttpBase()+"/rank", method:"POST", headers:headers,
         body:{ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
-               star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo } },
+               star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:save.avatar||"" } },
       function(err,res){
         if(!err && res && res.ok) done(res);
       });
     return;
   }
   const body={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
-    star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, at:Date.now() };
+    star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:save.avatar||"", at:Date.now() };
   const base=rankBase()+"/classes/"+RANK_CFG.cls;
   netReq({ url:base, method:"POST", headers:rankHeaders(),
       body:{ objectId:save.uid, uid:body.uid, name:body.name, score:body.score,
-             star:body.star, sec:body.sec, fish:body.fish, combo:body.combo, at:body.at } },
+             star:body.star, sec:body.sec, fish:body.fish, combo:body.combo, avatar:body.avatar, at:body.at } },
     function(err){
       if(!err){ done(null); return; }
       netReq({ url:base+"/"+save.uid, method:"PUT", headers:rankHeaders(), body:body },
@@ -4986,13 +5030,270 @@ function rankMyPos(){
   return 0;
 }
 
+/* 我上面那一位是谁：云端没给名字时就从列表里就地找 */
+function rankUpName(){
+  const r=saveRecText();
+  for(let i=0;i<Rank.list.length;i++){
+    const p=Rank.list[i];
+    if(p.me || (save.uid && p.id===save.uid)) continue;
+    if((p.st||0)>(r.starSum||0)) return p.n;
+    if((p.st||0)===(r.starSum||0) && r.timeSum && p.sec && p.sec<r.timeSum) return p.n;
+  }
+  return "";
+}
+
 let rankSent=false, rankEmpty=0, rankT=0;
+
+/* ===================== 自定义头像 ===================== */
+/* 微信端：相册/拍照 → 缩到 160×160 → 存本机（下次启动还在）→ 传云存储换 fileID 上榜。
+   榜单里别人的头像：按 fileID 下载一次，落到本机文件，之后不再走网络。 */
+const AV_DIR=(function(){
+  try{ if(typeof wx!=="undefined" && wx.env && wx.env.USER_DATA_PATH) return wx.env.USER_DATA_PATH; }catch(e){}
+  return "";
+})();
+const avImgs={}, avLoading={};
+
+function hashStr(s){
+  let h=0; s=String(s||"");
+  for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; }
+  return "h"+(h>>>0).toString(36);
+}
+function makeImg(){
+  try{ if(WX.createImage) return WX.createImage(); }catch(e){}
+  try{ if(typeof Image!=="undefined") return new Image(); }catch(e){}
+  return null;
+}
+
+/* 自己：优先本机头像文件 */
+function selfAvatarImg(){
+  const p=save.avatarPath;
+  if(!p) return null;
+  if(avImgs[p]) return avImgs[p];
+  if(avLoading[p]) return null;
+  avLoading[p]=1;
+  const img=makeImg();
+  if(!img) return null;
+  img.onload=function(){ avImgs[p]=img; };
+  img.onerror=function(){ delete avLoading[p]; };
+  img.src=p;
+  return null;
+}
+
+/* 别人：fileID → 本机缓存文件 → Image */
+function rankAvatarImg(fileID){
+  if(!fileID) return null;
+  if(avImgs[fileID]) return avImgs[fileID];
+  if(avLoading[fileID]) return null;
+  avLoading[fileID]=1;
+  const local=AV_DIR?("/av_"+hashStr(fileID)+".png"):"";
+  const loadLocal=function(path){
+    const img=makeImg();
+    if(!img){ delete avLoading[fileID]; return; }
+    img.onload=function(){ avImgs[fileID]=img; };
+    img.onerror=function(){ delete avLoading[fileID]; };
+    img.src=path;
+  };
+  const download=function(){
+    const c=rankCloud();
+    if(!c||!c.downloadFile){ delete avLoading[fileID]; return; }
+    c.downloadFile({ fileID:fileID,
+      success:function(r){
+        const tmp=r&&r.tempFilePath;
+        if(!tmp){ delete avLoading[fileID]; return; }
+        try{
+          const fs=WX.getFileSystemManager&&WX.getFileSystemManager();
+          if(fs&&local) fs.saveFile({ tempFilePath:tmp, filePath:local,
+            success:function(){ loadLocal(local); },
+            fail:function(){ loadLocal(tmp); } });
+          else loadLocal(tmp);
+        }catch(e){ loadLocal(tmp); }
+      },
+      fail:function(){ delete avLoading[fileID]; } });
+  };
+  if(AV_DIR && WX.getFileSystemManager){
+    try{
+      const fs=WX.getFileSystemManager();
+      if(fs&&fs.access){
+        fs.access({ path:local,
+          success:function(){ loadLocal(local); },
+          fail:function(){ download(); } });
+        return null;
+      }
+    }catch(e){}
+  }
+  download();
+  return null;
+}
+
+/* 选图 → 压缩 → 落盘 → 上传 */
+function pickAvatar(){
+  const api=HOST.api;
+  if(!api||typeof api.chooseImage!=="function"){ toast("这个端暂不支持从相册选头像"); return; }
+  try{
+    api.chooseImage({ count:1, sizeType:["compressed"], sourceType:["album","camera"],
+      success:function(res){
+        const p=(res&&res.tempFilePaths&&res.tempFilePaths[0])||(res&&res.apFilePaths&&res.apFilePaths[0]);
+        if(!p){ toast("没取到图片"); return; }
+        shrinkAvatar(p,applyAvatar);
+      },
+      fail:function(){}
+    });
+  }catch(e){ toast("换头像失败，稍后再试"); }
+}
+
+function shrinkAvatar(path,cb){
+  try{
+    if(!WX.createCanvas||!WX.canvasToTempFilePath){ cb(path); return; }
+    const c=WX.createCanvas(); c.width=160; c.height=160;
+    const g=c.getContext("2d");
+    const img=makeImg();
+    if(!img){ cb(path); return; }
+    img.onload=function(){
+      try{
+        const iw=img.width||160, ih=img.height||160;
+        const s=Math.min(iw,ih);
+        g.clearRect(0,0,160,160);
+        g.drawImage(img,(iw-s)/2,(ih-s)/2,s,s,0,0,160,160);
+        WX.canvasToTempFilePath({ canvas:c, x:0, y:0, width:160, height:160,
+          destWidth:160, destHeight:160, fileType:"png",
+          success:function(r){ cb((r&&r.tempFilePath)||path); },
+          fail:function(){ cb(path); } });
+      }catch(e){ cb(path); }
+    };
+    img.onerror=function(){ cb(path); };
+    img.src=path;
+  }catch(e){ cb(path); }
+}
+
+function applyAvatar(tmpPath){
+  const useLocal=function(p){
+    save.avatarPath=p; persist();
+    const img=makeImg();
+    if(img){ img.onload=function(){ avImgs[p]=img; }; img.src=p; }
+  };
+  try{
+    const fs=WX.getFileSystemManager&&WX.getFileSystemManager();
+    if(fs&&AV_DIR){
+      const dst=AV_DIR+"/me_avatar_"+Date.now()+".png";
+      fs.saveFile({ tempFilePath:tmpPath, filePath:dst,
+        success:function(r){ const p=(r&&r.savedFilePath)||dst; useLocal(p); pushAvatar(p); },
+        fail:function(){ useLocal(tmpPath); pushAvatar(tmpPath); } });
+      return;
+    }
+  }catch(e){}
+  useLocal(tmpPath); pushAvatar(tmpPath);
+}
+
+function pushAvatar(localPath){
+  const c=rankCloud();
+  if(!c||!c.uploadFile){ Sfx.step(); toast("头像已换（本机可见），此端暂不支持上榜"); return; }
+  try{ if(!cloudReady){ c.init({ env:RANK_CFG.env, traceUser:false }); cloudReady=true; } }catch(e){}
+  const cp="avatar/"+String(save.uid||"u")+"_"+Date.now()+".png";
+  c.uploadFile({ cloudPath:cp, filePath:localPath,
+    success:function(r){
+      save.avatar=(r&&r.fileID)||"";
+      persist(); Sfx.coin();
+      toast("头像已更新，已上榜");
+      rankSubmit(true); rankFetch(true);
+    },
+    fail:function(){ toast("头像上传失败，先存在本机"); } });
+}
+
+/* 圆形头像绘制：没图就画名字首字 */
+function drawRoundAvatar(img,label,x,y,s,fill,ink){
+  const cx=x+s/2, cy=y+s/2;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx,cy,s/2,0,TAU); ctx.fillStyle=fill||"#E8DDC8"; ctx.fill();
+  if(img){
+    ctx.save(); ctx.beginPath(); ctx.arc(cx,cy,s/2-1,0,TAU); ctx.clip();
+    ctx.drawImage(img,x,y,s,s); ctx.restore();
+  }else if(label){
+    ctx.font="900 "+Math.round(s*0.44)+"px "+FONT;
+    ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillStyle=ink||"rgba(36,28,24,.5)";
+    ctx.fillText(String(label).slice(0,1),cx,cy+1);
+  }
+  ctx.beginPath(); ctx.arc(cx,cy,s/2-0.6,0,TAU);
+  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.35)"; ctx.stroke();
+  ctx.restore();
+}
 
 function openRank(){
   Scene="rank"; rankT=0; rankSent=false; rankEmpty=0;
   rankInit();
   Rank.tab = rankMode() ? 0 : (WX&&WX.getOpenDataContext ? 1 : 0);
+  rankCacheLoad();   /* 先把上次的成绩铺出来，网络慢也不至于白屏 */
   rankFetch(true);
+}
+
+/* ===================== 资料面板：昵称 + 头像 ===================== */
+let profileFrom="home";
+
+function openProfile(from){
+  profileFrom=from||"home";
+  Scene="profile";
+  Sfx.openPanel();
+}
+function closeProfile(toRank){
+  persist();
+  Scene=(toRank&&profileFrom==="rank")?"rank":"home";
+  if(Scene==="rank") rankFetch(true);
+}
+
+function drawProfile(dt){
+  HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
+  ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
+
+  const cw=Math.min(W-40,400), ch=360, cx=(W-cw)/2, cy=Math.max(52,(H-ch)/2);
+  uiCard(cx,cy,cw,ch);
+
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="900 "+Math.min(20,Math.round(cw*.055))+"px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText("让好友认出你",cx+cw/2,cy+34);
+  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+  ctx.fillText("头像和昵称会出现在排行榜上",cx+cw/2,cy+56);
+
+  /* 头像 */
+  const s=96, ax=cx+cw/2-s/2, ay=cy+72;
+  const img=selfAvatarImg();
+  drawRoundAvatar(img,String(save.nick||"猫").slice(0,1),ax,ay,s,"#F6D8C2","#B4542A");
+  /* 右下角小相机徽标 */
+  ctx.save();
+  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-10,15,0,TAU);
+  ctx.fillStyle=P.orange; ctx.fill();
+  ctx.lineWidth=2.5; ctx.strokeStyle=P.ink; ctx.stroke();
+  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-10,5.5,0,TAU);
+  ctx.fillStyle="#FFF6E8"; ctx.fill();
+  ctx.restore();
+  HITS.push({x:ax-8,y:ay-8,w:s+16,h:s+16,fn:function(){ Sfx.step(); pickAvatar(); }});
+
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
+  ctx.fillText("点头像，从相册选一张",cx+cw/2,ay+s+16);
+
+  /* 昵称 */
+  const ny=ay+s+42;
+  ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
+  const nw=64, nh=24, nx=cx+cw/2-nw/2, nyy=ny+14;
+  ctx.save(); ctx.beginPath(); rr(ctx,nx,nyy,nw,nh,7);
+  ctx.fillStyle="rgba(36,28,24,.06)"; ctx.fill();
+  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.28)"; ctx.stroke();
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.6)";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText("改昵称",nx+nw/2,nyy+nh/2+0.5); ctx.restore();
+  HITS.push({x:nx,y:nyy,w:nw,h:nh,fn:function(){ Sfx.step(); rankRename(); }});
+
+  /* 主按钮 */
+  uiBtn("保存并上榜",cx+26,cy+ch-74,cw-52,42,function(){
+    save.nickSet=1; save.nick=save.nick||("抓鱼小猫"+randi(100,999)); persist();
+    Sfx.unlock(); toast("资料已保存，榜上见");
+    closeProfile(true);
+  },true);
+
+  /* 稍后再说 */
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
+  ctx.fillText("下次进来再问我",cx+cw/2,cy+ch-16);
+  HITS.push({x:cx,y:cy+ch-32,w:cw,h:30,fn:function(){ Sfx.back(); closeProfile(false); }});
 }
 
 function drawTab(x,y,w,h,label,on,fn){
@@ -5023,7 +5324,10 @@ function drawRank(dt){
   const cw=Math.min(W-28,440), cx=(W-cw)/2;
   const r=saveRecText(), cy=126, chh=62;
   uiCard(cx,cy,cw,chh);
-  drawCatChip(cx+34,cy+chh/2,save.catSkin);
+  /* 有自定义头像就画头像，没有才用猫头 chip */
+  const meImg=selfAvatarImg();
+  if(meImg) drawRoundAvatar(meImg,"",cx+12,cy+8,46,"#F6D8C2");
+  else drawCatChip(cx+34,cy+chh/2,save.catSkin);
 
   const pos=Rank.myRank||rankMyPos();
   const nickTxt=String(save.nick||"抓鱼小猫");
@@ -5044,7 +5348,7 @@ function drawRank(dt){
   if(rankMode() && pos>1){
     const gap=Rank.gap||0;
     ctx.font="800 8.5px "+FONT; ctx.fillStyle="rgba(232,118,60,.85)";
-    const upName=(Rank.mine&&Rank.mine.upName)||"";
+    const upName=(Rank.mine&&Rank.mine.upName)||rankUpName();
     ctx.fillText(gap>0?("差 "+gap+"★ 追上"+(upName||"上一名")):"同分，用时再快点",cx+cw-60,cy+47);
   }else if(rankMode() && pos===1){
     ctx.font="800 8.5px "+FONT; ctx.fillStyle="#C98A1E";
@@ -5058,8 +5362,8 @@ function drawRank(dt){
   ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.30)"; ctx.stroke();
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.62)";
   ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillText("改名",bx+bw/2,by+bh/2+0.5); ctx.restore();
-  HITS.push({x:bx,y:by,w:bw,h:bh,fn:function(){ Sfx.step(); rankRename(); }});
+  ctx.fillText("资料",bx+bw/2,by+bh/2+0.5); ctx.restore();
+  HITS.push({x:bx,y:by,w:bw,h:bh,fn:function(){ Sfx.step(); openProfile("rank"); }});
 
   const ty=cy+chh+12, th=34;
   const crown=crownReady();
@@ -5125,8 +5429,9 @@ function drawRankOnline(x,y,w,h,dt){
     const rowH=Math.min(54,Math.max(42,h/9));
     const reserve=showPinned?(rowH+14):0;
     const max=Math.min(rows.length,Math.max(1,Math.floor((h-26-reserve)/rowH)));
+    const avS=Math.min(26,rowH-20);
 
-    function rankRow(i,rankNo,name,star,sec,score,mine,ry){
+    function rankRow(i,rankNo,name,star,sec,score,mine,ry,avatar){
       if(mine){
         ctx.beginPath(); rr(ctx,x+6,ry+2,w-12,rowH-4,12);
         ctx.fillStyle="rgba(232,118,60,.16)"; ctx.fill();
@@ -5140,13 +5445,13 @@ function drawRankOnline(x,y,w,h,dt){
         /* 第一名挂个小金冠：让"抢第一"这件事有画面感 */
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(x+pad+6,ry+rowH/2+3);
-        ctx.lineTo(x+pad+6,ry+rowH/2-7);
-        ctx.lineTo(x+pad+11,ry+rowH/2-1);
+        ctx.moveTo(x+pad+1,ry+rowH/2-4);
+        ctx.lineTo(x+pad+1,ry+rowH/2-14);
+        ctx.lineTo(x+pad+6,ry+rowH/2-8);
+        ctx.lineTo(x+pad+11,ry+rowH/2-15);
         ctx.lineTo(x+pad+16,ry+rowH/2-8);
-        ctx.lineTo(x+pad+21,ry+rowH/2-1);
-        ctx.lineTo(x+pad+26,ry+rowH/2-7);
-        ctx.lineTo(x+pad+26,ry+rowH/2+3);
+        ctx.lineTo(x+pad+21,ry+rowH/2-14);
+        ctx.lineTo(x+pad+21,ry+rowH/2-4);
         ctx.closePath();
         ctx.fillStyle="#F2C14E"; ctx.fill();
         ctx.lineWidth=1.6; ctx.strokeStyle="rgba(36,28,24,.6)"; ctx.stroke();
@@ -5154,13 +5459,21 @@ function drawRankOnline(x,y,w,h,dt){
       }
       ctx.font=(rankNo<4?"900 ":"800 ")+(rankNo<4?15:13)+"px "+FONT;
       ctx.fillStyle=rankColor;
-      ctx.fillText(String(rankNo),x+pad+16,ry+rowH/2+(rankNo===1?5:0));
+      ctx.fillText(String(rankNo),x+pad+11,ry+rowH/2+(rankNo===1?5:0));
 
-      const nameX=x+pad+38;
+      /* 头像：有自定义图就用，没有画首字 */
+      const avX=x+pad+26, avY=ry+(rowH-avS)/2;
+      const avImg=mine?selfAvatarImg():(avatar?rankAvatarImg(avatar):null);
+      drawRoundAvatar(avImg,name.slice(0,1),avX,avY,avS,mine?"#F6D8C2":"#E8DDC8",mine?"#B4542A":undefined);
+
+      const nameX=avX+avS+8;
+      const rightW=64;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(nameX,ry,w-(nameX-x)-rightW,rowH); ctx.clip();
       ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
       ctx.fillText(name,nameX,ry+rowH/2-7);
       if(mine){
-        const nw=Math.min(ctx.measureText(name).width,w*.42);
+        const nw=Math.min(ctx.measureText(name).width,w*.36);
         ctx.beginPath(); rr(ctx,nameX+nw+6,ry+rowH/2-14,18,14,4);
         ctx.fillStyle=P.orange; ctx.fill();
         ctx.font="900 9px "+FONT; ctx.fillStyle="#FFF6E8";
@@ -5168,6 +5481,7 @@ function drawRankOnline(x,y,w,h,dt){
       }
       ctx.textAlign="left"; ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
       ctx.fillText("★"+star+(sec?(" · 用时 "+fmtSec(sec)):" · 用时 --:--"),nameX,ry+rowH/2+9);
+      ctx.restore();
 
       ctx.textAlign="right"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.orange;
       ctx.fillText("鱼 "+score,x+w-pad-4,ry+rowH/2);
@@ -5175,7 +5489,7 @@ function drawRankOnline(x,y,w,h,dt){
 
     for(let i=0;i<max;i++){
       const p=rows[i];
-      rankRow(i,i+1,p.n,p.st,p.sec,p.s,isMine(p),y+4+i*rowH);
+      rankRow(i,i+1,p.n,p.st,p.sec,p.s,isMine(p),y+4+i*rowH,p.a);
     }
     if(showPinned){
       const ry=y+4+max*rowH+8, mr=Rank.mine||{}, rr2=saveRecText();
@@ -5184,11 +5498,21 @@ function drawRankOnline(x,y,w,h,dt){
       ctx.beginPath(); ctx.moveTo(x+18,ry); ctx.lineTo(x+w-18,ry); ctx.stroke();
       if(ctx.setLineDash) ctx.setLineDash([]); ctx.restore();
       rankRow(max+1,myRank,String(mr.n||save.nick||"抓鱼小猫"),
-        (+mr.st||rr2.starSum),(+mr.sec||rr2.timeSum),(+mr.s||save.catches),true,ry+6);
+        (+mr.st||rr2.starSum),(+mr.sec||rr2.timeSum),(+mr.s||save.catches),true,ry+6,mr.a);
     }else{
       ctx.textAlign="center"; ctx.textBaseline="middle";
-      ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
-      ctx.fillText("星星多的靠前 · 同星比谁用时短 · 每局结束自动上传",x+w/2,y+h-10);
+      if(Rank.stale && Rank.err){
+        /* 网慢/失败但手里有上次数据：直接看，并给一个重试入口 */
+        ctx.font="800 9.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.75)";
+        ctx.fillText("离线数据 · "+(Rank.cachedAt?rankAgo(Rank.cachedAt):"刚刚")+" · 点这里重试",x+w/2,y+h-10);
+        HITS.push({x:x,y:y+h-26,w:w,h:24,fn:function(){ Sfx.step(); rankFetch(true); }});
+      }else if(Rank.state==="loading"){
+        ctx.font="800 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.35)";
+        ctx.fillText("正在更新…",x+w/2,y+h-10);
+      }else{
+        ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
+        ctx.fillText("星星多的靠前 · 同星比谁用时短 · 每局结束自动上传",x+w/2,y+h-10);
+      }
     }
   }
   ctx.restore();
@@ -5305,6 +5629,7 @@ function render(dt){
   else if(Scene==="clear") { drawPlay(dt); drawClear(); }
   else if(Scene==="over") { drawPlay(dt); drawOver(); }
   else if(Scene==="rank") drawRank(dt);
+  else if(Scene==="profile"){ if(profileFrom==="rank") drawRank(dt); else drawHome(dt); drawProfile(dt); }
   else if(Scene==="tut") drawTut(dt);
   else if(Scene==="shop"){ drawHome(dt); drawShop(); }
   else drawHome(dt);
@@ -5325,6 +5650,9 @@ function boot(){
   initRewardAd();   /* 激励视频提前建实例 + 预载，进失败页时能立刻弹 */
   if(!save.tut){
     startTut();
+  }else if(!save.avatar && !save.nickSet){
+    /* 还没设过头像/昵称：每次进来问一次，设过就不再打扰 */
+    openProfile("home");
   }
 
   WX.onTouchStart(function(e){

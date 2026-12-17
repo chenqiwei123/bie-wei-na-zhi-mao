@@ -248,6 +248,9 @@ try{
               if (++tries > 60) clearInterval(tm);
             }, 100);
           }
+        } else if (sc === "profile"){
+          save.avatar = ""; save.nickSet = 0;
+          openProfile("home");
         } else {
           Game.mode = "home"; Scene = sc;
         }
