@@ -165,6 +165,8 @@ var RIG = (function () {
   R.define("cat", { anchor: "feet", leanGain: 0.55, tailSwing: 0.022, pivotX: 0.12 });
 
   function catPose() {
+    /* 首页/衣橱的小剧场：动作状态机直接指定用哪一帧，别的逻辑不要插手 */
+    if (Game.poseHold) return Game.poseHold;
     if (Game.mode === "perform" || Game.mode === "clear") return "cheer";
     var P = Game.pounce;
     if (P && P.on) return P.pose || "run";

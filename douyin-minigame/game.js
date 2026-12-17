@@ -194,6 +194,7 @@ const Game = {
   toastText:"", toastT:0,
   cat:{eye:"half",mouth:"flat",tailPhase:0,tailAmp:.45,earBack:0,headTilt:0,pupil:.8,
        brows:false,frontAngle:0,squash:1,tongue:0,airLegs:null},
+  poseHold:null,
   catT:{tailAmp:.45,earBack:0,headTilt:0,pupil:.8,frontAngle:0}
 };
 
@@ -423,7 +424,7 @@ const FISH_SKIN={
 function gnd(){ return L.groundY + (Game.mode==="home" ? H*0.10 : 0); }
 
 function catScale(){
-  const base=L.cs*(Game.mode==="home"?0.88:1.14);
+  const base=L.cs*(Game.mode==="home"?1.02:1.14);
   if(isPlayMode()) return Math.min(base,(L.waterY-150)/214);
   return base;
 }
@@ -435,7 +436,7 @@ function isPlayMode(){
 
 function machineTop(){ return isPlayMode()? L.waterY : gnd(); }
 
-function catGround(){ return isPlayMode()? L.catFeetY : (L.groundY+(Game.mode==="home"?H*.10:0)); }
+function catGround(){ return isPlayMode()? L.catFeetY : (L.groundY+(Game.mode==="home"?H*.045:0)); }
 
 /* 扑鱼动作进行中时，猫的"落点"和"站位"由扑鱼状态接管 */
 function pounceLive(){ const P=Game.pounce; return (P&&P.on)?P:null; }
@@ -867,23 +868,9 @@ function drawPond(dt){
 
 function drawHomeWater(dt){
   const wy=gnd(), cs=L.cs;
-  /* 水面色带 */
-  const g=ctx.createLinearGradient(0,wy,0,H);
-  g.addColorStop(0,"#2E857D"); g.addColorStop(.55,"#1F625F"); g.addColorStop(1,"#123C40");
-  ctx.save();
-  ctx.globalAlpha=.55;
-  ctx.fillStyle=g; ctx.fillRect(0,wy,W,H-wy);
-  ctx.restore();
-  /* 水面线 */
-  ctx.save();
-  ctx.strokeStyle=P.cream; ctx.lineWidth=3.4; ctx.lineCap="round";
-  ctx.beginPath();
-  for(let x=0;x<=W;x+=8){
-    const y=wy+Math.sin(x*.043+Game.t*1.5)*2.4+Math.sin(x*.115-Game.t*1.0)*1.3;
-    if(x===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-  }
-  ctx.stroke();
-  ctx.restore();
+  /* 水体：换成和闯关同一套的池塘（礁石、水草、气泡、波光） */
+  drawHomePond(wy,dt);
+  drawHomeFish();
   /* 涟漪 */
   if(Game.ripples){
     for(let i=Game.ripples.length-1;i>=0;i--){
@@ -896,8 +883,6 @@ function drawHomeWater(dt){
       ctx.restore();
     }
   }
-  /* 装饰鱼 */
-  drawDeco();
 }
 
 function drawDeco(){
@@ -1191,7 +1176,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.6.4","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.6.5","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -1360,6 +1345,8 @@ var RIG = (function () {
   R.define("cat", { anchor: "feet", leanGain: 0.55, tailSwing: 0.022, pivotX: 0.12 });
 
   function catPose() {
+    /* 首页/衣橱的小剧场：动作状态机直接指定用哪一帧，别的逻辑不要插手 */
+    if (Game.poseHold) return Game.poseHold;
     if (Game.mode === "perform" || Game.mode === "clear") return "cheer";
     var P = Game.pounce;
     if (P && P.on) return P.pose || "run";
@@ -1940,6 +1927,7 @@ function drawCatScene(dt){
   const cs=catScale(), cx=catXNow(), gy=catGround();
   const c=Game.cat;
   c.flip=false; c.lean=0;                                  /* 每帧重置，别把上一段的朝向/倾角带过来 */
+  Game.poseHold=null;                                      /* 动作帧由调用方重新指定，别残留上一帧 */
 
   if(Game.mode==="perform"){
     const px0=L.W*0.45;
@@ -2085,17 +2073,31 @@ function drawCatScene(dt){
     c.airLegs=null;
     return;
   }
-  /* 接触阴影：跟着猫走，脚下有落地感 */
-  ctx.save(); ctx.globalAlpha=.17; ctx.fillStyle="#2E2416";
-  const shw=(44+Math.abs(bob)*2)*cs;
-  ellipse(ctx,cx,gy+1.5*cs,shw,7*cs); ctx.fill(); ctx.restore();
+  /* 首页的小剧场：动作状态机接管姿态、起跳位移和落地压扁 */
+  const act=(Game.mode==="home")?homeActPose():null;
+  const ax=act?act.dx*cs:0, ay=act?act.dy*cs:0;
+  /* 接触阴影：跟着猫走，腾空时缩小变淡，边缘用径向渐变糊开，才不像一块石头 */
+  const al=.20*(act&&act.dy<-6?.55:1);
+  const shw=Math.max(16,(44+Math.abs(bob)*2-(act?Math.abs(act.dy)*.45:0))*cs);
+  const sgr=ctx.createRadialGradient(cx+ax,gy+1.5*cs,0,cx+ax,gy+1.5*cs,shw);
+  sgr.addColorStop(0,"rgba(46,36,22,"+al.toFixed(3)+")");
+  sgr.addColorStop(.55,"rgba(46,36,22,"+(al*.45).toFixed(3)+")");
+  sgr.addColorStop(1,"rgba(46,36,22,0)");
+  ctx.save(); ctx.fillStyle=sgr;
+  ellipse(ctx,cx+ax,gy+1.5*cs,shw,shw*.17); ctx.fill(); ctx.restore();
   ctx.save();
-  ctx.translate(cx,gy+bob);
+  ctx.translate(cx+ax,gy+bob+ay);
   ctx.scale(cs,cs);
   c.flip=pt?(pt.face<0):false;                             /* 走动/停下都保持面朝的方向 */
-  c.lean=walking?(pt.face*.05+Math.sin(pt.stride)*.035)   /* 走动：身体轻微前后晃 */
-                :(Math.sin(Game.t*1.25)*.10);              /* 停下：左右张望 */
-  c.squash=walking?(1+Math.sin(pt.stride*2)*.022):1;       /* 步态：一压一伸 */
+  c.lean=act?act.lean
+       :(walking?(pt.face*.05+Math.sin(pt.stride)*.035)   /* 走动：身体轻微前后晃 */
+                :(Math.sin(Game.t*1.25)*.10));            /* 停下：左右张望 */
+  c.squash=act?act.sy
+       :(walking?(1+Math.sin(pt.stride*2)*.022):1);       /* 步态：一压一伸 */
+  if(act){
+    if(act.tilt!=null) c.headTilt=act.tilt;
+    Game.poseHold=act.pose;
+  }
   drawCat(c,save.catSkin);
   ctx.restore();
   c.airLegs=null;
@@ -3214,7 +3216,7 @@ function layout(){
   L.groundY=H*(portrait?.665:.60);
   L.beltTop=L.groundY;
   L.beltH=clamp(H*.036,20,34);
-  L.catX=W*(portrait?.23:.16);
+  L.catX=W*(portrait?.262:.175);
 
   L.waterY   =H*(portrait?.455:.525);
   L.pondB    =H*(portrait?.715:.760);
@@ -3236,7 +3238,12 @@ function layout(){
 let webLastW = 0, webLastH = 0;
 function webRelayout(force){
   if (PLATFORM !== "web" || typeof window === "undefined") return;
-  const w = Math.round(window.innerWidth || 0), h = Math.round(window.innerHeight || 0);
+  let w = Math.round(window.innerWidth || 0), h = Math.round(window.innerHeight || 0);
+  /* 页面把画布框在固定尺寸的容器里时（手机预览、嵌入页），以画布实际尺寸为准 */
+  if(cv&&cv.getBoundingClientRect){
+    const r=cv.getBoundingClientRect();
+    if(r.width>40&&r.height>40){ w=Math.round(r.width); h=Math.round(r.height); }
+  }
   if (!w || !h) return;
   if (!force && w === webLastW && Math.abs(h - webLastH) < 80) return;
   webLastW = w; webLastH = h;
@@ -3345,21 +3352,24 @@ function drawHome(dt){
   drawHomeWater(dt);
   drawDeco();
   drawCatScene(dt);
+  drawHomeActFX();
   drawPerk();
   drawPawLayer();
   drawParticles(); drawFloaters();
 
-  const cx=W*.5;
-  const ts=Math.min(W*.155,58);
+  const cx=W*.5, port=(H>=W);
+  const ts=Math.min(W*.155,port?62:58);
   const onHome=(Scene==="home");
+  /* 竖屏把标题、按钮整块往上收，给猫和池塘留出完整的一段 */
+  const titleY=port?H*.108:H*.128;
   /* 只有在首页才画标题：地图 / 怎么玩 / 衣柜 / 排行榜是叠在首页上的面板，标题会被卡片切断 */
   if(onHome){
-    const tts=sticker("不许抢我的鱼",cx,H*.128,ts,P.orange,W*.86);
+    const tts=sticker("不许抢我的鱼",cx,titleY,ts,P.orange,W*.88);
     ctx.save();
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="800 "+Math.round(Math.min(W*.045,16))+"px "+FONT;
     ctx.fillStyle="rgba(36,28,24,.45)";
-    ctx.fillText("DON'T STEAL MY FISH",cx,H*.128+tts*.80);
+    ctx.fillText("DON'T STEAL MY FISH",cx,titleY+tts*.72);
     ctx.restore();
   }
 
@@ -3380,29 +3390,404 @@ function drawHome(dt){
   ctx.restore();
 
   const r=saveRecText();
-  const bw=UI.btnW, bh=clamp(H*.062,44,56);
-  let by=H*.30;
+  const bw=UI.btnW, bh=clamp(H*(port?.058:.062),42,56), gap=port?12:16;
+  let by=H*(port?.256:.30);
   uiBtn("开始抢鱼",cx-bw/2,by,bw,bh,function(){ Sfx.step(); openMap(); },true);
-  by+=bh+16;
+  by+=bh+gap;
   uiBtn("好友排行榜",cx-bw/2,by,bw,bh*.86,function(){ Sfx.step(); openRank(); },false);
-  by+=bh*.86+16;
+  by+=bh*.86+gap;
   const hw=(bw-12)/2;
   uiBtn("猫咪动作",cx-bw/2,by,hw,bh*.78,function(){ Sfx.step(); openShop(); },false);
   uiBtn("怎么玩",cx-bw/2+hw+12,by,hw,bh*.78,function(){ Sfx.step(); Scene="how"; },false);
+  by+=bh*.78;
 
-  if(onHome) HITS.push({x:0,y:H*.50,w:W*.62,h:H*.22,fn:function(){
-    if(save.catAct) playPerk(save.catAct);
-    else { Sfx.deny(); toast("去衣柜解锁猫的动作"); }
-  }});
+  /* 按钮和猫之间原来是空的，换成一张提示条：告诉人"点猫"这个彩蛋 */
+  if(onHome){
+    const hy=by+(port?14:16), hh=clamp(H*.032,24,30);
+    ctx.save();
+    ctx.beginPath(); rr(ctx,cx-bw/2,hy,bw,hh,hh/2);
+    ctx.fillStyle="rgba(255,251,242,.78)"; ctx.fill();
+    ctx.lineWidth=1.8; ctx.strokeStyle="rgba(36,28,24,.22)"; ctx.stroke();
+    ctx.font="800 "+Math.round(clamp(W*.030,10,12))+"px "+FONT;
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillStyle="rgba(36,28,24,.55)";
+    ctx.fillText("点一下猫：伸懒腰 · 舔爪 · 扑蝴蝶",cx,hy+hh/2+1);
+    ctx.restore();
+  }
+
+  /* 猫的点击热区按真实站位算，别再拿 H 的比例硬猜 */
+  if(onHome){
+    const csf=catScale(), cyp=catGround(), cxp=catXNow();
+    HITS.push({x:Math.max(4,cxp-104*csf),y:cyp-158*csf,w:208*csf,h:160*csf,fn:function(){
+      if(Home.act) return;                        /* 正演着就别打断 */
+      const id=save.catAct||HOME_RAND[randi(0,HOME_RAND.length-1)];
+      startHomeAct(id);
+      Sfx.step();
+    }});
+  }
 
   ctx.save();
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="700 "+Math.round(Math.min(W*.032,12))+"px "+FONT;
-  ctx.fillStyle="rgba(36,28,24,.62)";
-  ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-46);
-  ctx.fillStyle="rgba(247,235,214,.55)";
-  ctx.fillText("单指 · 时机 · 断网可玩",cx,H-24);
+  ctx.fillStyle="rgba(255,251,242,.88)";
+  ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-44);
+  ctx.fillStyle="rgba(247,235,214,.62)";
+  ctx.fillText("单指 · 时机 · 断网可玩",cx,H-23);
   ctx.restore();
+}
+
+/* ===================== 首页：池塘与猫的小剧场 ===================== */
+/* 首页不再是一张静止的封面：水里有鱼游、随时有鱼跃出水面，岸上的猫自己找事做 */
+const Home={
+  fish:null, bubbles:null, leap:null, leapT:2.2,
+  act:null, idleT:2.4, last:"", fly:null
+};
+const HOME_ACT_DUR={stretch:2.2,lick:1.7,yawn:2.0,hop:1.1,pounceA:1.9,look:2.4};
+const HOME_RAND=["stretch","lick","yawn","hop","pounceA","look"];
+const BODY_ACTS={hop:1,pounceA:1};
+
+function homeActId(){ return save.catAct||""; }
+function startHomeAct(id){
+  if(!id||!HOME_ACT_DUR[id]) return;
+  Home.act={id:id,t:0,dur:HOME_ACT_DUR[id]};
+  Home.last=id;
+  if(id==="pounceA"){
+    const cs=L.cs;
+    Home.fly={x:catXNow()+rand(84,104)*cs, y:catGround()-rand(126,148)*cs,
+              t:0, baseX:catXNow(), esc:0, ph:rand(0,6)};
+    Sfx.pop();
+  }
+  else if(id==="hop") Sfx.boing();
+  else if(id==="stretch") Sfx.boing();
+  else if(id==="lick") Sfx.lick();
+  else if(id==="yawn") Sfx.yawnSfx();
+}
+
+function updateHome(dt){
+  const wy=gnd(), cs=L.cs;
+  /* 水下的常驻鱼 */
+  if(!Home.fish){
+    Home.fish=[];
+    for(let i=0;i<3;i++){
+      Home.fish.push({x:rand(W*.10,W*.90), y:wy+rand(40,104)*cs, r:L.foodR*rand(.82,1.06),
+                      vx:(chance(.5)?1:-1)*rand(12,26)*cs, sp:randi(0,2), ph:rand(0,6)});
+    }
+  }
+  for(const f of Home.fish){
+    f.x+=f.vx*dt;
+    if(f.x<W*.06){ f.x=W*.06; f.vx=Math.abs(f.vx); }
+    if(f.x>W*.94){ f.x=W*.94; f.vx=-Math.abs(f.vx); }
+  }
+  /* 偶尔有一条约出水面，落回时溅一圈 */
+  Home.leapT-=dt;
+  if(Home.leapT<=0){
+    Home.leapT=rand(2.6,4.8);
+    Home.leap={x:rand(W*.16,W*.82), t:0, dur:rand(.92,1.16),
+               dir:chance(.5)?1:-1, sp:randi(1,3), h:rand(34,58)*cs};
+    spawnSplash(Home.leap.x,wy,4);
+  }
+  if(Home.leap){
+    const l=Home.leap; l.t+=dt;
+    if(l.t>=l.dur){ spawnSplash(l.x+l.dir*22*cs,wy,3); Home.leap=null; }
+  }
+  /* 猫自己的小动作 */
+  if(Home.act){
+    const a=Home.act, k0=a.t/a.dur;
+    a.t+=dt;
+    const k1=a.t/a.dur;
+    if(a.id==="pounceA"&&Home.fly){
+      Home.fly.t+=dt;
+      if(k1>.52) Home.fly.esc=Math.min(1,Home.fly.esc+dt*2.2);
+    }
+    const land=(a.id==="hop"&&k0<.72&&k1>=.72)||(a.id==="pounceA"&&k0<.78&&k1>=.78);
+    if(land){
+      spawnDust(catXNow(),catGround()-3*cs,5,"#C6A97F");
+      Sfx.plop();
+    }
+    if(a.t>=a.dur){
+      Home.act=null; Home.fly=null; Game.poseHold=null;
+      Home.idleT=rand(1.5,3.2);
+    }
+  }else{
+    Home.idleT-=dt;
+    if(Home.idleT<=0){
+      let id=HOME_RAND[randi(0,HOME_RAND.length-1)];
+      if(id===Home.last) id=HOME_RAND[(HOME_RAND.indexOf(id)+1)%HOME_RAND.length];
+      startHomeAct(id);
+    }
+  }
+}
+
+/* 动作 → 帧/位移/压扁。位移单位是"猫自身缩放"，调用方再乘自己的 scale */
+function actPose(id,k,fly){
+  const o={pose:"idle",dx:0,dy:0,sx:1,sy:1,tilt:null,lean:0};
+  if(id==="stretch"){
+    if(k<.26){ o.pose="crouch"; o.sy=.93; o.sx=1.03; o.dy=2; }
+    else if(k<.70){
+      const e=Math.sin(Math.PI*clamp((k-.26)/.44,0,1));
+      o.pose="reach"; o.dy=-7*e; o.sy=1+.035*e; o.sx=1-.02*e;
+    }else{
+      const e=(k-.70)/.30;
+      o.sy=1-.02*Math.sin(e*Math.PI);
+    }
+  }else if(id==="lick"){
+    o.tilt=.20; o.lean=.05;
+  }else if(id==="yawn"){
+    o.tilt=-.15; o.sy=1+.012*Math.sin(k*Math.PI);
+  }else if(id==="hop"){
+    if(k<.22){ o.pose="crouch"; o.sy=.92; o.sx=1.04; }
+    else if(k<.72){
+      /* 原地起跳：帧还是站着的待机帧，靠整只猫的位移 + 轻微拉伸表达，
+         换 leap 帧会变成横着飞出去 */
+      const e=(k-.22)/.50;
+      o.dy=-Math.sin(Math.PI*e)*22;
+      o.sy=1.03-0.01*e; o.sx=.995;
+    }else{
+      const e=(k-.72)/.28;
+      o.pose="land"; o.sy=1-.05*(1-e); o.sx=1+.04*(1-e);
+    }
+  }else if(id==="pounceA"){
+    if(k<.30){ o.pose="crouch"; o.sy=.93; o.sx=1.04; o.tilt=-.07; }
+    else if(k<.78){
+      const e=(k-.30)/.48, arc=Math.sin(Math.PI*Math.min(1,e*1.04));
+      o.pose=(e>.62)?"reach":"leap";
+      o.dy=-arc*28;
+      o.dx=arc*((fly?clamp(fly.x-fly.baseX,-30,42):30)*1.3);
+      o.sy=1.03; o.sx=.99;
+    }else{
+      const e=(k-.78)/.22;
+      o.pose="land"; o.sy=1-.05*(1-e); o.sx=1+.045*(1-e);
+    }
+  }else if(id==="look"){
+    o.tilt=Math.sin(k*Math.PI*2.6)*.20;
+    o.lean=Math.sin(k*Math.PI*2.0)*.06;
+  }
+  return o;
+}
+function homeActPose(){
+  const a=Home.act;
+  if(!a) return null;
+  return actPose(a.id,clamp(a.t/a.dur,0,1),Home.fly);
+}
+
+/* 扑的那只蝴蝶：扑空了自己飞走 */
+function drawHomeFly(){
+  const f=Home.fly;
+  if(!f) return;
+  const cs=L.cs, t=f.t;
+  const x=f.x+Math.sin(t*6.4+f.ph)*9*cs+Math.sin(t*2.7)*5*cs;
+  const y=f.y+Math.sin(t*4.6+f.ph)*7*cs-f.esc*46*cs;
+  const a=1-f.esc*.9;
+  if(a<=.05) return;
+  const flap=Math.abs(Math.sin(t*17));
+  ctx.save();
+  ctx.globalAlpha=a;
+  ctx.translate(x,y);
+  ctx.rotate(Math.sin(t*3.2)*.18);
+  for(const s of [-1,1]){
+    ctx.save();
+    ctx.scale(s*(.35+.65*flap),1);
+    ctx.beginPath(); ellipse(ctx,7.4*cs,-2.6*cs,8.6*cs,6.2*cs,-.5);
+    ctx.fillStyle="#FFE9A8"; ctx.fill();
+    ctx.lineWidth=1.6*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+    ctx.beginPath(); ellipse(ctx,6.4*cs,-2*cs,3.4*cs,2.6*cs,-.5);
+    ctx.fillStyle="rgba(242,164,106,.95)"; ctx.fill();
+    ctx.restore();
+  }
+  ctx.beginPath(); ellipse(ctx,0,0,1.9*cs,4.2*cs);
+  ctx.fillStyle=P.ink; ctx.fill();
+  ctx.strokeStyle=P.ink; ctx.lineWidth=1.3*cs;
+  ctx.beginPath(); ctx.moveTo(0,-3.6*cs); ctx.lineTo(-3.4*cs,-8.4*cs);
+  ctx.moveTo(0,-3.6*cs); ctx.lineTo(3.4*cs,-8.4*cs); ctx.stroke();
+  ctx.restore();
+}
+/* 舔爪 / 打哈欠的嘴部表现：跟着动作进度走，不依赖一次性特效 */
+function drawHomeActMouth(){
+  const a=Home.act;
+  if(!a||(a.id!=="lick"&&a.id!=="yawn")) return;
+  if(Home.fly) return;
+  const k=clamp(a.t/a.dur,0,1), cs=L.cs, hp=homeActPose();
+  /* 位图猫是 3/4 侧脸，嘴在身体中心偏右一点；这里单独算，别蹭闯关那套偏移 */
+  const mx=catXNow()+33*cs+(hp?hp.dx*cs:0), my=catGround()-99*cs;
+  ctx.save();
+  if(a.id==="yawn"){
+    const o=Math.sin(Math.PI*k);
+    ctx.beginPath(); ellipse(ctx,mx,my+2*cs,(5.5+7*o)*cs,(3+6*o)*cs);
+    ctx.fillStyle="#7A2A22"; ctx.fill();
+    ctx.lineWidth=1.6*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+    ctx.font="800 "+Math.round(12*cs)+"px "+FONT;
+    ctx.fillStyle="rgba(36,28,24,.5)";
+    for(let i=0;i<3;i++){
+      const z=k*3-i;
+      if(z>0) ctx.fillText("z",mx+(42+z*12)*cs,my-(28+z*15)*cs);
+    }
+  }else{
+    /* 舔爪：小舌头贴着嘴边一伸一缩 */
+    const o=.5+.5*Math.sin(a.t*9);
+    ctx.globalAlpha=.9;
+    ctx.beginPath(); ellipse(ctx,mx-1*cs,my+(2+3*o)*cs,3.4*cs,(3.6+3.6*o)*cs);
+    ctx.fillStyle="#E86A78"; ctx.fill();
+    ctx.lineWidth=1.3*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawHomeActFX(){ drawHomeActMouth(); drawHomeFly(); }
+
+/* 首页池塘：和闯关同一套有礁石、有水草的水体，只是水线更低、看得更远 */
+function drawHomePond(wy,dt){
+  const cs=L.cs, pb=H;
+  const g=ctx.createLinearGradient(0,wy,0,pb);
+  g.addColorStop(0,"#2E857D"); g.addColorStop(.38,"#1F625F"); g.addColorStop(1,"#14494B");
+  ctx.fillStyle=g; ctx.fillRect(0,wy,W,pb-wy);
+
+  /* 水面浮萍：几片睡莲叶，贴着水线漂 */
+  const pads=[[.13,.006,13],[.32,.018,9],[.86,.010,12],[.63,.022,8]];
+  for(let i=0;i<pads.length;i++){
+    const px2=W*pads[i][0]+Math.sin(Game.t*.5+i*2.1)*6*L.cs;
+    const py2=wy+pads[i][1]*H*(H>600?1:.8);
+    const pr=pads[i][2]*L.cs;
+    ctx.save(); ctx.globalAlpha=.72;
+    ctx.beginPath(); ctx.ellipse(px2,py2,pr,pr*.42,0,0,TAU);
+    ctx.fillStyle="#4F8A5B"; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(px2,py2);
+    ctx.lineTo(px2+pr*.9,py2-pr*.1); ctx.lineTo(px2+pr*.9,py2+pr*.12); ctx.closePath();
+    ctx.fillStyle="#2E857D"; ctx.fill();
+    ctx.globalAlpha=.35; ctx.lineWidth=1.4*L.cs; ctx.strokeStyle="#86C793";
+    ctx.beginPath(); ctx.ellipse(px2,py2,pr*.98,pr*.40,0,0,TAU); ctx.stroke();
+    ctx.restore();
+  }
+
+  /* 焦散光带 */
+  ctx.save();
+  ctx.globalCompositeOperation="lighter";
+  for(let i=0;i<4;i++){
+    const ph=Game.t*.30+i*1.9, x0=W*(.05+i*.26)+Math.sin(ph)*20*cs;
+    const bw=(16+i*7)*cs;
+    const grd=ctx.createLinearGradient(x0,wy,x0+bw*.8,pb);
+    grd.addColorStop(0,"rgba(206,246,238,.12)");
+    grd.addColorStop(.5,"rgba(206,246,238,.04)");
+    grd.addColorStop(1,"rgba(196,242,233,0)");
+    ctx.fillStyle=grd;
+    ctx.beginPath();
+    ctx.moveTo(x0,wy); ctx.lineTo(x0+bw,wy);
+    ctx.quadraticCurveTo(x0+bw*1.4+Math.sin(ph*1.3)*14*cs,wy+(pb-wy)*.6,x0+bw*1.1,pb);
+    ctx.lineTo(x0-bw*.15,pb);
+    ctx.quadraticCurveTo(x0+bw*.15,wy+(pb-wy)*.6,x0,wy);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+
+  /* 水草 */
+  ctx.save();
+  const weed=[[.06,.9],[.22,.68],[.38,.95],[.56,.6],[.72,.86],[.9,.72]];
+  for(let i=0;i<weed.length;i++){
+    const bx=W*weed[i][0], hh=(H-wy)*.62*weed[i][1], ph=Game.t*.8+i*1.7;
+    ctx.globalAlpha=.22; ctx.fillStyle="#0E3833";
+    ellipse(ctx,bx,pb-2*cs,18*cs*weed[i][1],4.6*cs); ctx.fill();
+    for(let b=0;b<4;b++){
+      const q=b/3, ox=(q-.5)*22*cs;
+      const bh=hh*(.48+.52*Math.abs(Math.sin(b*1.7+i*1.1)));
+      const sway=Math.sin(ph+b*.55)*9*cs, w0=(3.4-1.7*q)*cs;
+      ctx.globalAlpha=.5-.24*q;
+      ctx.fillStyle=(b%2)?"#3E8156":"#2A6A47";
+      ctx.beginPath();
+      ctx.moveTo(bx+ox-w0,pb+2*cs);
+      ctx.quadraticCurveTo(bx+ox+sway*.5-w0*.45,pb-bh*.55,bx+ox+sway,pb-bh);
+      ctx.quadraticCurveTo(bx+ox+sway*.5+w0*.45,pb-bh*.55,bx+ox+w0,pb+2*cs);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  /* 河底礁石 */
+  ctx.save();
+  const rocks=[[.12,.84,30,1.0],[.80,.88,38,1.06],[.46,.66,22,.7],[.95,.60,18,.6]];
+  for(const rk of rocks){
+    const RX=W*rk[0], RY=lerp(wy+40*cs,pb-4*cs,rk[1]), RR=rk[2]*cs*rk[3];
+    ctx.save(); ctx.globalAlpha=.24; ctx.fillStyle="#06282C";
+    ellipse(ctx,RX+2*cs,RY+RR*.40,RR*1.05,RR*.32); ctx.fill(); ctx.restore();
+    const g1=ctx.createLinearGradient(0,RY-RR*.9,0,RY+RR*.5);
+    g1.addColorStop(0,"#82907F"); g1.addColorStop(.45,"#65756B"); g1.addColorStop(1,"#3E4E4B");
+    ctx.fillStyle=g1;
+    ctx.beginPath();
+    ctx.moveTo(RX-RR,RY+RR*.32);
+    ctx.quadraticCurveTo(RX-RR*1.04,RY-RR*.56,RX-RR*.40,RY-RR*.86);
+    ctx.quadraticCurveTo(RX+RR*.10,RY-RR*1.02,RX+RR*.56,RY-RR*.72);
+    ctx.quadraticCurveTo(RX+RR*1.04,RY-RR*.34,RX+RR,RY+RR*.32);
+    ctx.closePath(); ctx.fill();
+    ctx.save(); ctx.globalAlpha=.24; ctx.fillStyle="#CFD9C8";
+    ellipse(ctx,RX-RR*.18,RY-RR*.62,RR*.60,RR*.20); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.globalAlpha=.28; ctx.fillStyle="#4C7A48";
+    ellipse(ctx,RX+RR*.28,RY-RR*.16,RR*.40,RR*.15); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+
+  /* 气泡 */
+  if(!Home.bubbles){
+    Home.bubbles=[];
+    for(let i=0;i<10;i++)
+      Home.bubbles.push({x:rand(0,W),y:rand(wy+20*cs,pb-10*cs),r:rand(1.2,2.8)*cs,sp:rand(6,16)*cs,ph:rand(0,TAU)});
+  }
+  ctx.save(); ctx.fillStyle="#DFF6F0";
+  for(const b of Home.bubbles){
+    b.y-=b.sp*(dt||.016); if(b.y<wy+8*cs){ b.y=pb-rand(0,16*cs); b.x=rand(0,W); }
+    ctx.globalAlpha=.14+.12*Math.abs(Math.sin(Game.t*.9+b.ph));
+    ellipse(ctx,b.x+Math.sin(Game.t*1.2+b.ph)*3*cs,b.y,b.r,b.r); ctx.fill();
+  }
+  ctx.restore();
+
+  /* 水面亮带 + 波光 */
+  const sg=ctx.createLinearGradient(0,wy-4*cs,0,wy+20*cs);
+  sg.addColorStop(0,"rgba(222,248,241,.52)");
+  sg.addColorStop(.42,"rgba(126,206,196,.26)");
+  sg.addColorStop(1,"rgba(18,74,72,0)");
+  ctx.fillStyle=sg; ctx.fillRect(0,wy-4*cs,W,24*cs);
+  ctx.save(); ctx.fillStyle="#EAFBF6";
+  for(let i=0;i<14;i++){
+    const bx=((i*173)%W)+Math.sin(Game.t*.85+i)*8;
+    const by=wy+2*cs+((i*57)%10)*cs;
+    const kk=.35+.65*Math.abs(Math.sin(Game.t*1.5+i*.8));
+    ctx.globalAlpha=.16+.30*kk;
+    ellipse(ctx,bx,by,(4+7*kk)*cs*.5,1.3*cs); ctx.fill();
+  }
+  ctx.restore();
+
+  /* 水面线 */
+  ctx.save();
+  ctx.strokeStyle=P.cream; ctx.lineWidth=3.4; ctx.lineCap="round";
+  ctx.beginPath();
+  for(let x=0;x<=W;x+=8){
+    const y=wy+Math.sin(x*.043+Game.t*1.5)*2.4+Math.sin(x*.115-Game.t*1.0)*1.3;
+    if(x===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* 首页的鱼：水下慢游 + 偶尔跃出水面（没有锁定线、没有准星，纯装饰） */
+function drawHomeFish(){
+  const wy=gnd(), cs=L.cs;
+  if(Home.fish){
+    for(const f of Home.fish){
+      ctx.save(); ctx.globalAlpha=.34;
+      ctx.translate(f.x,f.y+Math.sin(Game.t*1.7+f.ph)*3*cs);
+      ctx.rotate(Math.sin(Game.t*1.4+f.ph)*.08);
+      if(f.vx<0) ctx.scale(-1,1);
+      drawFood(0,0,"fish",f.r*.9,0,{sp:f.sp});
+      ctx.restore();
+    }
+  }
+  const l=Home.leap;
+  if(l){
+    const k=clamp(l.t/l.dur,0,1);
+    const x=l.x+l.dir*38*cs*(k-.5);
+    const y=wy-Math.sin(Math.PI*k)*l.h;
+    const rot=-l.dir*Math.cos(Math.PI*k)*.85;
+    ctx.save();
+    ctx.translate(x,y); ctx.rotate(rot);
+    drawFood(0,0,"fish",L.foodR*1.02,0,{sp:l.sp,dir:l.dir});
+    ctx.restore();
+  }
 }
 
 /* ===================== 玩法说明 ===================== */
@@ -3742,9 +4127,13 @@ function drawTut(dt){
 const ACTIONS=[
   {id:"lick",name:"舔爪",price:80,desc:"闲下来就开始舔，越舔越香"},
   {id:"stretch",name:"伸懒腰",price:140,desc:"一伸就是三秒，尾巴跟着打卷"},
-  {id:"yawn",name:"打哈欠",price:200,desc:"张嘴能看见后槽牙，传染性极强"}
+  {id:"yawn",name:"打哈欠",price:200,desc:"张嘴能看见后槽牙，传染性极强"},
+  {id:"hop",name:"原地蹦",price:260,desc:"高兴就蹦两下，落地还带土"},
+  {id:"pounceA",name:"扑蝴蝶",price:320,desc:"扑过去抱了个空，蝴蝶飞走了"}
 ];
 const SHOP={tab:0,t:0};
+/* 衣橱顶上的试演台：选中的动作在这里当场演一遍 */
+const SHOPDEMO={id:null,start:0};
 
 function ownedKey(){ return "act"; }
 function shopList(){ return ACTIONS; }
@@ -3764,6 +4153,7 @@ function own(id){
 }
 function equip(id){
   save.catAct=id; playPerk(id);
+  SHOPDEMO.id=id; SHOPDEMO.start=Game.t;
   persist();
   Sfx.step();
 }
@@ -3807,10 +4197,10 @@ function drawShop(){
   sticker("猫咪小动作",W*.5,86,Math.min(W*.105,36),P.orange);
 
   const list=shopList();
-  const rowH=list.length>5?58:76, headH=100, footH=78;
+  const rowH=list.length>5?56:74, headH=92+96, footH=74;
   const w=Math.min(W-24,430);
-  const h=Math.min(headH+list.length*rowH+footH,H-190);
-  const x=(W-w)/2, y=Math.max(122,(H-h)/2);
+  const h=Math.min(headH+list.length*rowH+footH,H-176);
+  const x=(W-w)/2, y=Math.max(112,(H-h)/2);
   uiCard(x,y,w,h);
 
   ctx.save();
@@ -3836,6 +4226,9 @@ function drawShop(){
     HITS.push({x:tx,y:ty,w:tw,h:32,fn:(function(i){ return function(){ SHOP.tab=i; Sfx.step(); }; })(i)});
   }
 
+  /* 试演台 */
+  drawActStage(x+18,y+90,w-36,88);
+
   const lx=x+18, lw=w-36;
   const bw2=84, bx2=lx+lw-bw2-8;
   const textW=bx2-(lx+74)-10;
@@ -3849,6 +4242,10 @@ function drawShop(){
     ctx.fill();
     if(using){ ctx.lineWidth=2.4; ctx.strokeStyle="rgba(36,28,24,.5)"; ctx.stroke(); }
     ctx.restore();
+    /* 点整行就在试演台里演这个动作（按钮区后压，点按钮不会误触） */
+    HITS.push({x:lx,y:ry,w:lw-96,h:rowH-10,fn:(function(id){ return function(){
+      SHOPDEMO.id=id; SHOPDEMO.start=Game.t; Sfx.step();
+    }; })(it.id)});
 
     const px=lx+40, py=ry+(rowH-10)/2;
     ctx.save();
@@ -3873,8 +4270,84 @@ function drawShop(){
   uiBtn("返回",x+w/2-62,y+h-56,124,40,function(){ Scene="home"; Sfx.back(); },false);
 }
 
-function drawCatChip(x,y,id){
-  const s=SKIN[id]||SKIN.orange;
+function actName(id){
+  for(let i=0;i<ACTIONS.length;i++) if(ACTIONS[i].id===id) return ACTIONS[i].name;
+  return "待机";
+}
+/* 试演台的播放头：按选中的动作循环播，播完停一拍再来 */
+function shopDemoState(){
+  const ids=ACTIONS.map(function(a){ return a.id; });
+  let id=SHOPDEMO.id||save.catAct||ids[0];
+  if(ids.indexOf(id)<0) id="stretch";
+  const dur=HOME_ACT_DUR[id]||1.6;
+  if(SHOPDEMO.id!==id||!SHOPDEMO.start){ SHOPDEMO.id=id; SHOPDEMO.start=Game.t; }
+  let el=Game.t-SHOPDEMO.start;
+  if(el>dur+1.2){ SHOPDEMO.start=Game.t; el=0; }
+  return {id:id,k:clamp(el/dur,0,1)};
+}
+function drawActStage(x,y,w,h){
+  const demo=shopDemoState();
+  ctx.save();
+  ctx.beginPath(); rr(ctx,x,y,w,h,14); ctx.clip();
+  const g=ctx.createLinearGradient(0,y,0,y+h);
+  g.addColorStop(0,"#FBF3E3"); g.addColorStop(.49,"#EFDDBA");
+  g.addColorStop(.50,"#2E857D"); g.addColorStop(1,"#123F40");
+  ctx.fillStyle=g; ctx.fillRect(x,y,w,h);
+  /* 水线 */
+  const wy=y+h*.50;
+  ctx.save(); ctx.strokeStyle="rgba(247,235,214,.92)"; ctx.lineWidth=2.4; ctx.lineCap="round";
+  ctx.beginPath();
+  for(let ix=0;ix<=w;ix+=8){
+    const yy=wy+Math.sin(ix*.06+Game.t*1.6)*1.6;
+    if(ix===0) ctx.moveTo(x+ix,yy); else ctx.lineTo(x+ix,yy);
+  }
+  ctx.stroke(); ctx.restore();
+  /* 水草剪影 */
+  for(let i=0;i<5;i++){
+    const bx=x+w*(.09+i*.21), hh=h*(.22+.16*Math.abs(Math.sin(i*1.7)));
+    ctx.save(); ctx.globalAlpha=.30; ctx.strokeStyle="#3E8156"; ctx.lineWidth=2.6; ctx.lineCap="round";
+    ctx.beginPath(); ctx.moveTo(bx,y+h-4);
+    ctx.quadraticCurveTo(bx+Math.sin(Game.t*1.2+i)*5,y+h-hh*.6,bx+Math.sin(Game.t*1.2+i)*9,y+h-hh);
+    ctx.stroke(); ctx.restore();
+  }
+  /* 猫 */
+  const sc=clamp(h*.0084,.20,.40);
+  const groundY=y+h*.94;
+  const pose=actPose(demo.id,demo.k,{x:26,baseX:0});
+  ctx.save(); ctx.globalAlpha=.16; ctx.fillStyle="#0C2E33";
+  ellipse(ctx,x+w*.5+pose.dx*sc,groundY+2*sc,34*sc,6*sc); ctx.fill(); ctx.restore();
+  const c=Game.cat, old={tilt:c.headTilt,lean:c.lean,sq:c.squash,flip:c.flip};
+  ctx.save();
+  ctx.translate(x+w*.5+pose.dx*sc,groundY+pose.dy*sc);
+  ctx.scale(sc,sc);
+  c.flip=false; c.lean=pose.lean; c.squash=pose.sy;
+  if(pose.tilt!=null) c.headTilt=pose.tilt;
+  Game.poseHold=pose.pose;
+  drawCat(c,save.catSkin);
+  Game.poseHold=null;
+  ctx.restore();
+  c.headTilt=old.tilt; c.lean=old.lean; c.squash=old.sq; c.flip=old.flip;
+  ctx.restore();
+  /* 边框 + 角标 */
+  ctx.save();
+  ctx.beginPath(); rr(ctx,x,y,w,h,14);
+  ctx.lineWidth=2.2; ctx.strokeStyle="rgba(36,28,24,.32)"; ctx.stroke();
+  ctx.font="900 11px "+FONT; ctx.textAlign="left"; ctx.textBaseline="middle";
+  ctx.fillStyle="rgba(36,28,24,.72)";
+  ctx.fillText("试演 · "+actName(demo.id),x+12,y+14);
+  ctx.textAlign="right"; ctx.fillStyle="rgba(36,28,24,.34)";
+  ctx.font="700 10.5px "+FONT;
+  ctx.fillText("点这里换动作",x+w-12,y+14);
+  ctx.restore();
+  HITS.push({x:x,y:y,w:w,h:h,fn:function(){
+    const ids=ACTIONS.map(function(a){ return a.id; });
+    const cur=SHOPDEMO.id||save.catAct||ids[0];
+    const nx=ids[(ids.indexOf(cur)+1)%ids.length];
+    SHOPDEMO.id=nx; SHOPDEMO.start=Game.t; Sfx.step();
+  }});
+}
+
+function drawCatChip(x,y,id){  const s=SKIN[id]||SKIN.orange;
   ctx.save(); ctx.translate(x,y);
   // 耳朵
   ctx.beginPath(); ctx.moveTo(-15,-6); ctx.lineTo(-11,-20); ctx.lineTo(-2,-11); ctx.closePath();
@@ -3913,6 +4386,8 @@ function drawActIcon(x,y,id){
   ctx.textAlign="center"; ctx.textBaseline="middle";
   if(id==="lick"){ ctx.font="16px "+FONT; ctx.fillText("舌",0,1); }
   else if(id==="stretch"){ ctx.font="16px "+FONT; ctx.fillText("伸",0,1); }
+  else if(id==="hop"){ ctx.font="16px "+FONT; ctx.fillText("蹦",0,1); }
+  else if(id==="pounceA"){ ctx.font="16px "+FONT; ctx.fillText("蝶",0,1); }
   else { ctx.font="16px "+FONT; ctx.fillText("哈",0,1); }
   ctx.restore();
 }
@@ -3921,6 +4396,7 @@ function drawActIcon(x,y,id){
 const PERK_DUR={lick:1.2,stretch:1.4,yawn:1.6};
 function playPerk(id){
   if(!id) return;
+  if(BODY_ACTS[id]){ startHomeAct(id); return; }   /* 蹦 / 扑蝶这类有位移的动作交给首页状态机 */
   Game.perk={id:id,t:PERK_DUR[id]||1.2,dur:PERK_DUR[id]||1.2};
   if(id==="lick") Sfx.lick();
   else if(id==="stretch") Sfx.boing();
@@ -4316,6 +4792,7 @@ function update(dt){
     if(p.t>off+4.65) finishPerform();
   }else if(Game.mode==="home"){
     updateDeco(dt);
+    updateHome(dt);
   }
   if(Scene==="tut") updateTut(dt);
   updatePerk(dt);

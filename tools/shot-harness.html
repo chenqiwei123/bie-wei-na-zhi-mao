@@ -13,6 +13,19 @@
 <canvas id="game"></canvas>
 
 <script>
+/* 无头 Chrome 的 --window-size 最小只能到 500 宽，手机竖屏要靠 ?vp=390x844 把画布钉死 */
+(function(){
+  var vp=new URLSearchParams(location.search).get("vp");
+  if(!vp) return;
+  var p=vp.split("x"), w=+p[0]||390, h=+p[1]||844;
+  document.documentElement.style.width=w+"px"; document.documentElement.style.height=h+"px";
+  document.body.style.width=w+"px"; document.body.style.height=h+"px"; document.body.style.overflow="hidden";
+  var c=document.getElementById("game");
+  c.style.width=w+"px"; c.style.height=h+"px";
+})();
+</script>
+
+<script>
 /* 截图用：先写存档，跳过教学并把 5 关解开 */
 try{
   localStorage.setItem("bfmcat_v1", JSON.stringify({
@@ -205,8 +218,25 @@ try{
     }, at + 300);
   }
 
-  if (q.get("probe")){
+  /* 钉住首页某个动作的某一刻（?act=pounceA&at=0.55） */
+  var actId = q.get("act");
+  if (actId){
     setTimeout(function(){
+      try{
+        var at2 = +(q.get("att") || 0);
+        Home.act = { id: actId, t: at2, dur: HOME_ACT_DUR[actId] || 1.6 };
+        if (actId === "pounceA" && !Home.fly){
+          Home.fly = { x: catXNow() + 94 * L.cs, y: catGround() - 136 * L.cs,
+                       t: at2, baseX: catXNow(), esc: 0, ph: 1 };
+        }
+        Home.idleT = 999;
+        window.update = function(){ Home.act.t = at2; };
+        if (typeof render === "function") render(0.016);
+      }catch(e){ document.title = "ACTERR " + e.message; }
+    }, at + 400);
+  }
+
+  if (q.get("probe")){    setTimeout(function(){
       var steps = +(q.get("sim") || 0);
       if (steps > 0) { for (var i = 0; i < steps; i++) update(0.05); }
       document.title = "M=" + Game.mode + " sc=" + Scene +
