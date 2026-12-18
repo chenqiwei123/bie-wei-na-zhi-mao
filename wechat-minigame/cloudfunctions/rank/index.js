@@ -64,15 +64,113 @@ async function rankOf(row) {
 /* 列表短缓存：同一实例内 8 秒复用，挡住"切页签/反复返回"造成的重复查询 */
 let listCache = { key: "", at: 0, data: null };
 
+/* ---------- 内容安全（审核硬要求） ----------
+   用户自定义的昵称、头像都属于 UGC，必须过滤政治有害 / 色情 / 赌博 / 违法信息。
+   用微信官方内容安全云调用，不需要自己管 access_token：
+     msgSecCheck v2  → 文本（昵称）
+     imgSecCheck     → 图片（头像，≤1MB，png/jpg）
+   判定 risky / review 一律拦；接口自身异常返回 suggest=error，由调用方决定放行
+   （客户端还有本地词根表兜底，避免接口抖动时误伤正常玩家）。 */
+const secCache = new Map();
+const SEC_TTL = 10 * 60 * 1000;
+
+function secHit(key) {
+  const h = secCache.get(key);
+  return (h && Date.now() - h.at < SEC_TTL) ? h.v : null;
+}
+function secRemember(key, v) {
+  if (secCache.size > 500) secCache.clear();
+  secCache.set(key, { at: Date.now(), v: v });
+  return v;
+}
+
+async function secTextOf(text, openid) {
+  const t = String(text == null ? "" : text).trim();
+  if (!t) return { pass: true, suggest: "pass" };
+  const key = "t:" + t;
+  const hit = secHit(key);
+  if (hit) return hit;
+  try {
+    const r = await cloud.openapi.security.msgSecCheck({
+      version: 2, scene: 1, openid: openid || "unknown", content: t.slice(0, 500)
+    });
+    const sug = (r && r.result && r.result.suggest) || "pass";
+    const label = (r && r.result && r.result.label) || 100;
+    return secRemember(key, { pass: sug === "pass", suggest: sug, label: label });
+  } catch (e) {
+    const code = e && (e.errCode || e.errcode);
+    if (code === 87014) return secRemember(key, { pass: false, suggest: "risky", label: 20001 });
+    return secRemember(key, { pass: true, suggest: "error",
+      msg: String((e && (e.errMsg || e.message)) || e).slice(0, 120) });
+  }
+}
+
+async function secImageOf(buf, ct) {
+  try {
+    await cloud.openapi.security.imgSecCheck({ media: { contentType: ct || "image/png", value: buf } });
+    return { pass: true, suggest: "pass" };
+  } catch (e) {
+    const code = e && (e.errCode || e.errcode);
+    if (code === 87014) return { pass: false, suggest: "risky" };
+    return { pass: true, suggest: "error",
+      msg: String((e && (e.errMsg || e.message)) || e).slice(0, 120) };
+  }
+}
+
+/* 头像 fileID 兜底：客户端上传云存储后若改包，直接提交一个没查过的 fileID，
+   这里把图拉下来再查一遍。查过 10 分钟内复用结果，避免每关结算都下载。 */
+async function secAvatarFileID(fileID) {
+  if (!fileID || String(fileID).slice(0, 8) !== "cloud://") return { pass: true, suggest: "pass" };
+  const key = "f:" + fileID;
+  const hit = secHit(key);
+  if (hit) return hit;
+  let v = { pass: true, suggest: "pass" };
+  try {
+    const f = await cloud.downloadFile({ fileID: fileID });
+    const buf = f && f.fileContent;
+    if (!buf || !buf.length || buf.length > 1024 * 1024) v = { pass: true, suggest: "skip" };
+    else v = await secImageOf(buf, "image/png");
+  } catch (e) {
+    v = { pass: true, suggest: "error" };
+  }
+  return secRemember(key, v);
+}
+
 exports.main = async (event) => {
   await ensure();
   const { OPENID } = cloud.getWXContext();
   const op = (event && event.op) || "list";
 
+  /* 文本内容安全：昵称保存前先查一次 */
+  if (op === "secText") {
+    const r = await secTextOf(event && event.text, OPENID);
+    return { ok: true, pass: r.pass !== false, suggest: r.suggest || "pass", label: r.label || 0 };
+  }
+
+  /* 图片内容安全：头像压缩到 160×160 png 后以 base64 传上来查 */
+  if (op === "secImage") {
+    const b64 = String((event && event.b64) || "");
+    if (!b64) return { ok: true, pass: false, suggest: "empty" };
+    if (b64.length > 1400000) return { ok: true, pass: true, suggest: "skip" };
+    const r = await secImageOf(Buffer.from(b64, "base64"), (event && event.ct) || "image/png");
+    return { ok: true, pass: r.pass !== false, suggest: r.suggest || "pass" };
+  }
+
   if (op === "submit") {
     const uid = str(event.uid || OPENID, 40);
-    const name = str(event.name || "抓鱼小猫", 10) || "抓鱼小猫";
-    const avatar = str(event.avatar, 200);
+    let name = str(event.name || "抓鱼小猫", 10) || "抓鱼小猫";
+    /* 服务端再验一次昵称：客户端被改包绕过也拦得住 */
+    const nsec = await secTextOf(name, OPENID);
+    let nameReset = false;
+    if (nsec.pass === false && nsec.suggest !== "error") {
+      name = "抓鱼小猫" + String(OPENID || "00").slice(-3);
+      nameReset = true;
+    }
+    let avatar = str(event.avatar, 200);
+    if (avatar) {
+      const asec = await secAvatarFileID(avatar);
+      if (asec.pass === false && asec.suggest !== "error") avatar = "";
+    }
     const star = int(event.star, 100000);
     const sec = int(event.sec, 10000000);        /* 各关最快用时之和（秒），越小越强 */
     const fish = int(event.fish, 1000000);
@@ -99,7 +197,7 @@ exports.main = async (event) => {
       let rank = 0;
       try { rank = await rankOf(merged); } catch (e) { rank = 0; }  /* 名次算不出来不影响提交成功 */
       listCache.at = 0;
-      return { ok: true, rank, star: merged.star || 0, sec: merged.sec || 0, best: merged.score || 0 };
+      return { ok: true, rank, star: merged.star || 0, sec: merged.sec || 0, best: merged.score || 0, name: name, nameReset: nameReset };
     }
     const doc = { openid: OPENID, uid, name, star, sec, fish, combo, score, at };
     if (avatar) doc.avatar = avatar;
@@ -107,7 +205,7 @@ exports.main = async (event) => {
     let rank = 0;
     try { rank = await rankOf({ star, sec, score }); } catch (e) { rank = 0; }
     listCache.at = 0;
-    return { ok: true, rank, star, sec, best: score };
+    return { ok: true, rank, star, sec, best: score, name: name, nameReset: nameReset };
   }
 
   const limit = Math.min(Math.max(1, Math.floor(Number(event.limit) || 30)), 100);

@@ -1180,7 +1180,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.7.6","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.7.7","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -4826,10 +4826,86 @@ function cloudCall(data,cb){
   }catch(e){ cb(e,null); }
 }
 
+/* ===================== 内容安全：昵称 + 头像 =====================
+   平台审核明确要求：用户自定义昵称、头像等 UGC 必须有过滤政治有害 /
+   色情 / 赌博 / 违法信息的机制。这里做三层：
+     1) 本地词根表 + 字符规则：零延迟先挡明显违规，断网也有效；
+     2) 微信端调用云函数 msgSecCheck(v2) / imgSecCheck：真正的内容安全接口，
+        access_token 只在服务端，客户端拿不到；
+     3) 云函数 submit 再验一次昵称，客户端被改包也绕过不了。
+   判定违规的内容不落盘、不上榜；接口自身异常时放行（本地层已过），避免误伤正常玩家。 */
+const SEC_WORDS = [
+  /* 政治有害 */
+  "反华","反共","法轮","台独","藏独","疆独","港独","东突","邪教","暴恐",
+  /* 色情低俗 */
+  "约炮","裸聊","黄片","色情","援交","一夜情","成人片","出来卖",
+  /* 赌博 */
+  "博彩","赌球","六合彩","时时彩","百家乐","网赌","棋牌室","开盘口",
+  /* 违法违禁 */
+  "代开发票","办证","枪支","弹药","迷药","冰毒","毒品","摇头丸","k粉","假钞"
+];
+
+/* 归一化：全角转半角、去空格与符号，防"赌 博""赌.博"这类简单绕过 */
+function secNorm(s){
+  let t=String(s==null?"":s);
+  t=t.replace(/[\uFF01-\uFF5E]/g,function(ch){ return String.fromCharCode(ch.charCodeAt(0)-0xFEE0); });
+  return t.toLowerCase().replace(/[\s\.\-_\*·、,，。!！?？~～|/\\'"`]+/g,"");
+}
+function secLocalBad(s){
+  const t=secNorm(s);
+  if(!t) return true;                      /* 空的或有内容的都当不合适 */
+  for(let i=0;i<SEC_WORDS.length;i++){ if(t.indexOf(SEC_WORDS[i])>=0) return true; }
+  if(/^[0-9_\-=.]+$/.test(t)) return true; /* 纯数字/纯符号 */
+  if(/(.)\1{5,}/.test(t)) return true;     /* 同一个字连续六次以上 */
+  return false;
+}
+
+/* 昵称校验：cb(ok, 干净昵称或错误提示) */
+let secBusy=false;
+function secNick(v,cb){
+  const t=String(v==null?"":v).replace(/[\s\r\n]+/g,"").slice(0,10);
+  if(!t){ cb(false,"昵称不能为空"); return; }
+  if(secLocalBad(t)){ cb(false,"这个昵称不合适，换一个"); return; }
+  if(!IS_WECHAT||!rankCloud()){ cb(true,t); return; }
+  if(secBusy){ toast("上一个还在检查，稍等一下",1.5); return; }
+  secBusy=true;
+  toast("正在检查昵称…",1.4);
+  cloudCall({ op:"secText", text:t }, function(err,res){
+    secBusy=false;
+    if(err){ cb(true,t); return; }                                  /* 云函数不通：本地已过，放行 */
+    if(res&&res.pass===false&&res.suggest!=="error"){ cb(false,"这个昵称不合适，换一个"); return; }
+    cb(true,t);
+  });
+}
+
+/* 头像校验：cb(ok, 错误提示) */
+function secAvatarFile(path,cb){
+  if(!IS_WECHAT||!rankCloud()){ cb(true,""); return; }
+  let fs=null;
+  try{ fs=WX.getFileSystemManager&&WX.getFileSystemManager(); }catch(e){}
+  if(!fs||typeof fs.readFile!=="function"){ cb(true,""); return; }
+  try{
+    fs.readFile({ filePath:path, encoding:"base64",
+      success:function(r){
+        const b64=String((r&&r.data)||"");
+        if(!b64||b64.length>1400000){ cb(true,""); return; }
+        toast("正在检查头像…",1.4);
+        cloudCall({ op:"secImage", b64:b64, ct:"image/png" }, function(err,res){
+          if(err){ cb(true,""); return; }
+          if(res&&res.pass===false&&res.suggest!=="error"){ cb(false,"这张图不能当头像，换一张"); return; }
+          cb(true,"");
+        });
+      },
+      fail:function(){ cb(true,""); } });
+  }catch(e){ cb(true,""); }
+}
+
 function rankInit(){
   let dirty=false;
   if(!save.uid){ save.uid="u"+Math.random().toString(36).slice(2,10); dirty=true; }
   if(!save.nick){ save.nick="抓鱼小猫"+randi(100,999); dirty=true; }
+  /* 历史存档里的昵称也过一遍本地词根表：命中就重置成默认名 */
+  if(save.nick && secLocalBad(save.nick)){ save.nick="抓鱼小猫"+randi(100,999); save.nickSet=0; dirty=true; }
   if(dirty) persist();
 }
 
@@ -4837,8 +4913,11 @@ function rankRename(){
   const ok=function(v){
     v=String(v||"").replace(/[\s\r\n]+/g,"").slice(0,10);
     if(!v) return;
-    save.nick=v; save.nickSet=1; persist(); Sfx.step();
-    rankSubmit(true); rankFetch(true);
+    secNick(v,function(pass,out){
+      if(!pass){ toast(out||"这个昵称不合适，换一个",2.6); Sfx.back(); return; }
+      save.nick=out||v; save.nickSet=1; persist(); Sfx.step();
+      rankSubmit(true); rankFetch(true);
+    });
   };
   if(PLATFORM==="web" && typeof window!=="undefined" && window.prompt){
     const v=window.prompt("起个名字（最多 10 个字）",save.nick||"");
@@ -5003,6 +5082,8 @@ function rankSubmit(force){
   if(!force && stamp===(save.rankStamp||"")) return;
   const done=function(res){
     save.rankStamp=stamp; save.ranked=s; persist();
+    /* 服务端判定昵称不合规时会把名字换成默认值，本地跟着改，避免两边不一致 */
+    if(res && res.nameReset && res.name){ save.nick=res.name; save.nickSet=0; persist(); toast("昵称没通过内容检查，已重置",3); }
     const nr=+((res&&res.rank)||0);
     if(nr){
       const prev=Rank.lastRank||0;
@@ -5310,7 +5391,15 @@ function shrinkAvatar(path,cb){
   }catch(e){ cb(path); }
 }
 
+/* 选完图先过内容安全，通过才落盘/上云；不通过直接丢弃 */
 function applyAvatar(tmpPath){
+  secAvatarFile(tmpPath,function(pass,msg){
+    if(!pass){ toast(msg||"这张图不能当头像，换一张",2.6); Sfx.back(); return; }
+    applyAvatarGo(tmpPath);
+  });
+}
+
+function applyAvatarGo(tmpPath){
   const useLocal=function(p){
     save.avatar="local";           /* 先让本机立刻显示，上传成功后再换成 fileID */
     save.avatarPath=p; persist();
@@ -5397,7 +5486,7 @@ function drawProfile(dt){
   HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
   ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
 
-  const cw=Math.min(W-40,400), ch=372, cx=(W-cw)/2, cy=Math.max(36,(H-ch)/2);
+  const cw=Math.min(W-40,400), ch=396, cx=(W-cw)/2, cy=Math.max(28,(H-ch)/2);
   uiCard(cx,cy,cw,ch);
 
   ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -5445,18 +5534,34 @@ function drawProfile(dt){
   HITS.push({x:nx,y:nyy,w:nw,h:nh,fn:function(){ Sfx.step(); rankRename(); }});
 
   /* 主按钮 */
-  uiBtn("保存并上榜",cx+26,cy+ch-66,cw-52,40,function(){
+  uiBtn("保存并上榜",cx+26,cy+ch-114,cw-52,42,function(){
     save.nickSet=1; save.nick=save.nick||("抓鱼小猫"+randi(100,999)); persist();
     save.avatar=save.avatar||""; persist();
     Sfx.unlock(); toast("资料已保存，榜上见");
     closeProfile(true);
   },true);
 
+  /* 内容安全说明 + 一键重置（审核要求：违规内容能被及时清理） */
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
+  const resetTxt="昵称头像会做内容检查 · 重置资料";
+  const rtw=ctx.measureText(resetTxt).width;
+  ctx.fillText(resetTxt,cx+cw/2,cy+ch-56);
+  HITS.push({x:cx+cw/2-rtw/2-8,y:cy+ch-67,w:rtw+16,h:22,fn:function(){ Sfx.step(); resetProfile(); }});
+
   /* 稍后再说 */
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
-  ctx.fillText("下次进来再问我",cx+cw/2,cy+ch-14);
-  HITS.push({x:cx,y:cy+ch-28,w:cw,h:26,fn:function(){ Sfx.back(); closeProfile(false); }});
+  ctx.fillText("下次进来再问我",cx+cw/2,cy+ch-22);
+  HITS.push({x:cx,y:cy+ch-38,w:cw,h:30,fn:function(){ Sfx.back(); closeProfile(false); }});
+}
+
+/* 一键重置：把昵称头像恢复成默认，用于清理不合规内容 */
+function resetProfile(){
+  save.nick="抓鱼小猫"+randi(100,999); save.nickSet=0;
+  save.avatar=""; save.avatarPath=""; persist();
+  toast("资料已重置，可以重新设置");
+  rankSubmit(true); rankFetch(true);
 }
 
 /* ===== 微信原生「用微信头像和昵称」按钮 =====
@@ -5490,7 +5595,10 @@ function placeProfBtn(x,y,w,h){
         setTimeout(function(){ pickAvatar(); },700);
         return;
       }
-      save.nick=u.nickName; save.nickSet=1; persist();
+      secNick(u.nickName,function(pass,out){
+        if(!pass){ toast("这个昵称通不过内容检查，自己起一个吧",2.6); return; }
+        save.nick=out||u.nickName; save.nickSet=1; persist();
+      });
       Sfx.coin(); toast("已用上微信头像和昵称");
       takeWechatAvatar(u.avatarUrl);
     });
