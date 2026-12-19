@@ -365,8 +365,8 @@ const Sfx={
    你连击起来它急得连叫两声（内个内个）。三段音频各自独立实例，节流后叠不出噪音。 */
 const CatVoice={
   pool:{},on:true,warm:false,lastAt:{},
-  gap:{meow:850,ha:1100,huh:1500},
-  names:["meow","ha","huh"],
+  gap:{meow:850,ha:1100,huh:1500,yawn:2400,lick:1400},
+  names:["meow","ha","huh","yawn","lick"],
   warmup(){
     if(this.warm||!WX||!WX.createInnerAudioContext) return;
     this.warm=true;
@@ -2264,10 +2264,194 @@ function drawFishAll(){
   }
 }
 
+/* ===================== 姜太公：水面上那位钓鱼的 ===================== */
+/* 玩法成立的前提在这里：鱼不是自己蹦出水面的，是竿子把它提上来的。
+   人坐在滩上靠右，长竿从左肩挑到水面上方，鱼线从竿尖垂到鱼嘴上。
+   猫要抢的是"鱼已经被提出水、但还没进鱼篓"的那一下。 */
+const ROD={ kickAt:-9 };
+function rodGeom(){
+  const cs=L.cs;
+  const k=clamp((Game.t-ROD.kickAt)/.42,0,1);
+  const kick=Math.sin(Math.PI*k)*9*cs;          /* 提竿：中鱼瞬间竿尖往上弹 */
+  return {
+    cs:cs,
+    ax:W*.800, ay:L.waterY+6*cs,                /* 坐在岸沿上，两条腿垂进水里 */
+    handX:W*.775, handY:L.waterY-46*cs,
+    tipX:W*.500, tipY:L.waterY-235*cs-kick
+  };
+}
+
+function drawAngler(){
+  /* 人是岸边远景，比猫小一圈才不像巨人；0.72 是试出来的比例 */
+  const g=rodGeom(), cs=g.cs*.72, ax=g.ax, ay=g.ay, ink=P.ink;
+  ctx.save();
+  ctx.lineJoin="round"; ctx.lineCap="round";
+
+  /* 影子 */
+  ctx.save(); ctx.globalAlpha=.15; ctx.fillStyle="#0C2E33";
+  ellipse(ctx,ax+6*cs,ay+3*cs,42*cs,7*cs); ctx.fill(); ctx.restore();
+
+  /* 腿：侧面看是"髋→膝→脚"一条折线，膝微屈、小腿垂进水里。
+     远腿先画、颜色压深，近腿压在上面，才不会看成两根平行木棍 */
+  for(const lg of [{dx:9*cs,dy:-4*cs,c:"#57462C"},{dx:0,dy:0,c:"#6B5738"}]){
+    const hx0=ax+lg.dx, hy0=ay+lg.dy;
+    const kx=hx0-10*cs, ky=hy0-2*cs;
+    const fx=hx0-13*cs, fy=hy0+56*cs;
+    ctx.beginPath(); ctx.moveTo(hx0,hy0);
+    ctx.quadraticCurveTo(kx,ky,fx,fy);
+    ctx.lineWidth=9.4*cs; ctx.strokeStyle=ink; ctx.stroke();
+    ctx.lineWidth=6.2*cs; ctx.strokeStyle=lg.c; ctx.stroke();
+    /* 脚掌：朝前一点，踩在水里 */
+    ctx.beginPath(); ellipse(ctx,fx-2*cs,fy+2*cs,7.2*cs,4.6*cs,.08);
+    ctx.fillStyle="#EBC69C"; ctx.fill();
+    ctx.lineWidth=2*cs; ctx.strokeStyle=ink; ctx.stroke();
+  }
+
+  /* 髋：压在腿根上，把接缝盖住，坐姿才落得住 */
+  ctx.beginPath(); ellipse(ctx,ax-2*cs,ay-6*cs,24*cs,13*cs,-.05);
+  ctx.fillStyle="#6B5738"; ctx.fill();
+  ctx.lineWidth=2.4*cs; ctx.strokeStyle=ink; ctx.stroke();
+
+  /* 蓑衣上身 */
+  ctx.beginPath();
+  ctx.moveTo(ax-27*cs,ay-12*cs);
+  ctx.quadraticCurveTo(ax-36*cs,ay-76*cs,ax-19*cs,ay-96*cs);
+  ctx.lineTo(ax+15*cs,ay-96*cs);
+  ctx.quadraticCurveTo(ax+29*cs,ay-70*cs,ax+23*cs,ay-12*cs);
+  ctx.closePath();
+  ctx.fillStyle="#9A7C4E"; ctx.fill();
+  ctx.lineWidth=2.6*cs; ctx.strokeStyle=ink; ctx.stroke();
+  /* 草编竖纹 */
+  ctx.save(); ctx.clip();
+  ctx.strokeStyle="rgba(88,70,40,.45)"; ctx.lineWidth=1.5*cs;
+  for(let i=-3;i<=3;i++){
+    const x0=ax+i*8.4*cs;
+    ctx.beginPath(); ctx.moveTo(x0,ay-96*cs); ctx.lineTo(x0+5*cs,ay-22*cs); ctx.stroke();
+  }
+  ctx.restore();
+
+  /* 头 */
+  const hx=ax-7*cs, hy=ay-116*cs, hr=17*cs;
+  ctx.beginPath(); ctx.arc(hx,hy,hr,0,TAU);
+  ctx.fillStyle="#EBC69C"; ctx.fill();
+  ctx.lineWidth=2.3*cs; ctx.strokeStyle=ink; ctx.stroke();
+  /* 眯着的眼 + 一点笑纹 */
+  ctx.beginPath();
+  ctx.moveTo(hx-11*cs,hy-1*cs); ctx.quadraticCurveTo(hx-7*cs,hy-4*cs,hx-3*cs,hy-1*cs);
+  ctx.lineWidth=2*cs; ctx.strokeStyle=ink; ctx.stroke();
+  ctx.beginPath(); ctx.arc(hx-7*cs,hy+6*cs,2*cs,0,TAU); ctx.fillStyle="rgba(226,120,96,.45)"; ctx.fill();
+
+  /* 白胡子：从下巴挂下来，是"姜太公"最好认的一笔 */
+  ctx.beginPath();
+  ctx.moveTo(hx-13*cs,hy+7*cs);
+  ctx.quadraticCurveTo(hx-9*cs,hy+34*cs,hx+2*cs,hy+29*cs);
+  ctx.quadraticCurveTo(hx+11*cs,hy+24*cs,hx+9*cs,hy+7*cs);
+  ctx.closePath();
+  ctx.fillStyle="#F6F1E4"; ctx.fill();
+  ctx.lineWidth=1.9*cs; ctx.strokeStyle=ink; ctx.stroke();
+
+  /* 斗笠：檐压在头顶上一点，脸得露出来，不然只剩一片帽子 */
+  ctx.beginPath();
+  ctx.moveTo(hx-40*cs,hy-17*cs);
+  ctx.quadraticCurveTo(hx-23*cs,hy-40*cs,hx+1*cs,hy-50*cs);
+  ctx.quadraticCurveTo(hx+24*cs,hy-40*cs,hx+38*cs,hy-17*cs);
+  ctx.quadraticCurveTo(hx,hy-8*cs,hx-40*cs,hy-17*cs);
+  ctx.closePath();
+  ctx.fillStyle="#D2AC6A"; ctx.fill();
+  ctx.lineWidth=2.6*cs; ctx.strokeStyle=ink; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(hx-27*cs,hy-23*cs); ctx.lineTo(hx-2*cs,hy-46*cs);
+  ctx.lineWidth=1.4*cs; ctx.strokeStyle="rgba(120,92,44,.45)"; ctx.stroke();
+
+  /* 举竿的手臂 */
+  ctx.beginPath();
+  ctx.moveTo(ax-8*cs,ay-84*cs);
+  ctx.quadraticCurveTo(ax-28*cs,ay-94*cs,g.handX,g.handY);
+  ctx.lineWidth=10*cs; ctx.strokeStyle="#8A7048"; ctx.stroke();
+
+  /* 竿：受力的地方微微反弯，竿梢系一小段红绳 */
+  const mx=(g.handX+g.tipX)/2, my=(g.handY+g.tipY)/2;
+  const cx=mx+11*cs, cy=my-6*cs;
+  ctx.beginPath(); ctx.moveTo(g.handX,g.handY);
+  ctx.quadraticCurveTo(cx,cy,g.tipX,g.tipY);
+  ctx.lineWidth=5.4*cs; ctx.strokeStyle=ink; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(g.handX,g.handY);
+  ctx.quadraticCurveTo(cx,cy,g.tipX,g.tipY);
+  ctx.lineWidth=3.4*cs; ctx.strokeStyle="#C69A55"; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(g.tipX-1*cs,g.tipY+3*cs); ctx.lineTo(g.tipX+2*cs,g.tipY+9*cs);
+  ctx.lineWidth=2.6*cs; ctx.strokeStyle="#C0503E"; ctx.stroke();
+  /* 手 */
+  ctx.beginPath(); ctx.arc(g.handX,g.handY,5.6*cs,0,TAU);
+  ctx.fillStyle="#EBC69C"; ctx.fill();
+  ctx.lineWidth=2*cs; ctx.strokeStyle=ink; ctx.stroke();
+
+  ctx.restore();
+}
+
+/* 鱼线：有鱼在空中就连到鱼嘴，没鱼就垂到水面挂个漂。
+   画在鱼之后，让线压在鱼身上——"钩住"比"贴在旁边"可信 */
+function drawRodLine(target){
+  const g=rodGeom(), cs=g.cs;
+  const tx=g.tipX, ty=g.tipY+9*cs;
+  const jumping=[];
+  if(!target&&Game.fish) for(const f of Game.fish){ if(f.state==="jump") jumping.push(f); }
+
+  ctx.save();
+  ctx.lineCap="round";
+  if(target&&target.x!=null){
+    /* 教学用：直接连到指定的一点，不依赖 Game.fish */
+    ctx.beginPath();
+    ctx.moveTo(tx,ty);
+    ctx.quadraticCurveTo((tx+target.x)/2+6*cs,(ty+target.y)/2-3*cs,target.x,target.y);
+    ctx.lineWidth=1.7*cs; ctx.strokeStyle="rgba(46,38,28,.62)"; ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(target.x,target.y);
+    ctx.quadraticCurveTo(target.x+7*cs,target.y+6*cs,target.x-2*cs,target.y+12*cs);
+    ctx.lineWidth=2.6*cs; ctx.strokeStyle="#6E5C46"; ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if(!jumping.length){
+    /* 有鱼在试钩：漂沉下去一截 */
+    let sink=0;
+    if(Game.fish) for(const f of Game.fish){ if(f.state==="swim"&&f.fakeT>0) sink=6*cs; }
+    const bx=tx+13*cs, by=L.waterY-2*cs+sink+Math.sin(Game.t*2.3)*1.6*cs;
+    ctx.beginPath();
+    ctx.moveTo(tx,ty);
+    ctx.quadraticCurveTo((tx+bx)/2-4*cs,(ty+by)/2+10*cs,bx,by);
+    ctx.lineWidth=1.5*cs; ctx.strokeStyle="rgba(46,38,28,.55)"; ctx.stroke();
+    /* 漂：上白下红 */
+    ctx.beginPath(); ellipse(ctx,bx,by-3*cs,2.6*cs,4.4*cs); ctx.fillStyle="#F6F1E4"; ctx.fill();
+    ctx.lineWidth=1.1*cs; ctx.strokeStyle="rgba(46,38,28,.55)"; ctx.stroke();
+    ctx.beginPath(); ellipse(ctx,bx,by+1*cs,2.6*cs,2.6*cs); ctx.fillStyle="#D9503F"; ctx.fill();
+    ctx.beginPath(); ellipse(ctx,bx,L.waterY+1*cs,7*cs,2.2*cs);
+    ctx.lineWidth=1*cs; ctx.strokeStyle="rgba(232,251,246,.45)"; ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  for(const f of jumping){
+    const dir=f.dir||1;
+    const hx=f.x+dir*f.r*.92, hy=f.y;
+    const lift=clamp(1-(f.jt-f.riseT)/Math.max(.05,f.airT-f.riseT),0,1);
+    ctx.beginPath();
+    ctx.moveTo(tx,ty);
+    ctx.quadraticCurveTo((tx+hx)/2+6*cs,(ty+hy)/2-3*cs,hx,hy);
+    ctx.lineWidth=(1.7-0.5*lift)*cs;
+    ctx.strokeStyle="rgba(46,38,28,"+(0.52+0.2*lift).toFixed(2)+")";
+    ctx.stroke();
+    /* 鱼嘴上的小钩 */
+    ctx.beginPath();
+    ctx.moveTo(hx,hy);
+    ctx.quadraticCurveTo(hx+7*cs*dir,hy+6*cs,hx-2*cs*dir,hy+12*cs);
+    ctx.lineWidth=2.6*cs; ctx.strokeStyle="#6E5C46"; ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawShadowPaw(x,y,ang,s,alpha){
   ctx.save();
-  ctx.translate(x,y); ctx.rotate(ang); ctx.scale(s,s);
-  ctx.globalAlpha=alpha;
+  ctx.translate(x,y); ctx.rotate(ang); ctx.scale(s,s);  ctx.globalAlpha=alpha;
   ctx.fillStyle="#232420";
   ctx.beginPath(); ellipse(ctx,0,0,11,8.6); ctx.fill();
   for(let i=-1;i<=1;i++){
@@ -2336,7 +2520,7 @@ function drawHint(){
   if(Game.mode!=="play") return;
   let txt="";
   if(Game.hintMsgT>0) txt=Game.hintMsg;
-  else if(Game.hintT>0) txt="等鱼跳出水面再点";
+  else if(Game.hintT>0) txt="等姜太公把鱼钓出水面再点";
   if(!txt) return;
   const x=W*.60, y=L.waterY+34*L.cs;
   ctx.save();
@@ -2546,13 +2730,15 @@ function updateSwim(f,d){
 
 function startJump(f){
   f.state="jump"; f.jt=0; f.tugT=0;
+  ROD.kickAt=Game.t;                          /* 中鱼：竿尖被扯得弹一下 */
   f.x0=f.x; f.y0=f.y;
   const duo=f.lane!=null;
   if(duo) f.x=W*f.lane+rand(-.015,.015)*W;
   else if(f.x<W*.50) f.x=rand(W*.52,W*.66);
-  if(f.x>W*.90) f.x=W*.90;
+  /* 出水点往右别越过钓鱼老头：鱼压在他身上会把人埋掉 */
+  if(f.x>W*.735) f.x=W*.735;
   f.dx=duo?rand(-22,24)*L.cs:rand(-34,58)*L.cs;
-  if(f.x+f.dx>W*.93) f.dx=-Math.abs(f.dx);
+  if(f.x+f.dx>W*.745) f.dx=-Math.abs(f.dx);
   if(f.x+f.dx<W*.46) f.dx=Math.abs(f.dx);
   f.airT=Game.airT*rand(.95,1.06);
   if(f.lane!=null) f.airT=Math.max(f.airT,.64);   /* 双鱼：留够 0.64 秒反应窗 */
@@ -2595,7 +2781,7 @@ function scheduleJump(){
   const can=s=>s.state==="swim"&&s.pendingJump<=0&&s.fakeT<=0;
   const n=Game.doubleP>0&&chance(Game.doubleP)?2:1;
   /* 双鱼出水时左右各一个跳点，第二次出手必须换手 */
-  const lanes=chance(.5)?[.57,.82]:[.82,.57];
+  const lanes=chance(.5)?[.56,.68]:[.68,.56];
   const baseDelay=rand(0,.05);
   let done=0, realN=0;
   for(const f of Game.fish){
@@ -3523,8 +3709,7 @@ function drawHome(dt){
     const csf=catScale(), cyp=catGround(), cxp=catXNow();
     HITS.push({x:Math.max(4,cxp-104*csf),y:cyp-158*csf,w:208*csf,h:160*csf,fn:function(){
       if(Home.act) return;                        /* 正演着就别打断 */
-      const id=save.catAct||HOME_RAND[randi(0,HOME_RAND.length-1)];
-      startHomeAct(id);
+      startHomeAct(nextHomeAct());
       Sfx.step();
     }});
   }
@@ -3550,17 +3735,34 @@ function drawHome(dt){
 /* 首页不再是一张静止的封面：水里有鱼游、随时有鱼跃出水面，岸上的猫自己找事做 */
 const Home={
   fish:null, bubbles:null, leap:null, leapT:2.2,
-  act:null, idleT:2.4, last:"", fly:null
+  act:null, idleT:2.4, last:"", fly:null, say:null
 };
 const HOME_ACT_DUR={stretch:2.2,lick:1.7,yawn:2.0,hop:1.1,pounceA:1.9,look:2.4};
 const HOME_RAND=["stretch","lick","yawn","hop","pounceA","look"];
 const BODY_ACTS={hop:1,pounceA:1};
 
 function homeActId(){ return save.catAct||""; }
+
+/* 点猫时该演哪个：装备的动作先演一次，之后再点就按顺序往下轮，
+   别让连点三下全抽到同一个动作——玩家会以为"点了没反应" */
+let homeActIdx=-1;
+function nextHomeAct(){
+  const want=save.catAct;
+  if(want&&HOME_ACT_DUR[want]&&Home.last!==want) return want;
+  for(let i=0;i<HOME_RAND.length;i++){
+    homeActIdx=(homeActIdx+1)%HOME_RAND.length;
+    const id=HOME_RAND[homeActIdx];
+    if(id!==Home.last) return id;
+  }
+  return HOME_RAND[0];
+}
+/* 动作名字：点了就得让人一眼看出"它在做哪个动作"，光靠动画太含糊 */
+const HOME_ACT_SAY={stretch:"伸个懒腰~",lick:"舔爪爪",yawn:"哈——欠",hop:"跳一个",pounceA:"抓到了！",look:"嗯？"};
 function startHomeAct(id){
   if(!id||!HOME_ACT_DUR[id]) return;
   Home.act={id:id,t:0,dur:HOME_ACT_DUR[id]};
   Home.last=id;
+  Home.say={text:HOME_ACT_SAY[id]||"",t:0,dur:Math.min(1.5,HOME_ACT_DUR[id])};
   if(id==="pounceA"){
     const cs=L.cs;
     Home.fly={x:catXNow()+rand(84,104)*cs, y:catGround()-rand(126,148)*cs,
@@ -3571,6 +3773,16 @@ function startHomeAct(id){
   else if(id==="stretch") Sfx.boing();
   else if(id==="lick") Sfx.lick();
   else if(id==="yawn") Sfx.yawnSfx();
+  playActVoice(id);
+}
+/* 每个动作配一句"语气"：哈欠有哈欠的声、舔爪有舔爪的啧，
+   扑和跳是短促的喵，伸懒腰是懒懒的一声"嗯" */
+function playActVoice(id){
+  if(id==="yawn") CatVoice.play("yawn",.9);
+  else if(id==="lick") CatVoice.play("lick",.85);
+  else if(id==="pounceA") CatVoice.play("meow",.55);
+  else if(id==="hop") CatVoice.play("meow",.45);
+  else if(id==="stretch") CatVoice.play("huh",.5);
 }
 
 function updateHome(dt){
@@ -3593,7 +3805,7 @@ function updateHome(dt){
   if(Home.leapT<=0){
     Home.leapT=rand(2.6,4.8);
     Home.leap={x:rand(W*.16,W*.82), t:0, dur:rand(.92,1.16),
-               dir:chance(.5)?1:-1, sp:randi(1,3), h:rand(34,58)*cs};
+               dir:chance(.5)?1:-1, sp:randi(1,3), h:rand(14,22)*cs};
     spawnSplash(Home.leap.x,wy,4);
   }
   if(Home.leap){
@@ -3626,6 +3838,10 @@ function updateHome(dt){
       startHomeAct(id);
     }
   }
+  if(Home.say){
+    Home.say.t+=dt;
+    if(Home.say.t>=Home.say.dur) Home.say=null;
+  }
 }
 
 /* 动作 → 帧/位移/压扁。位移单位是"猫自身缩放"，调用方再乘自己的 scale */
@@ -3641,7 +3857,9 @@ function actPose(id,k,fly){
       o.sy=1-.02*Math.sin(e*Math.PI);
     }
   }else if(id==="lick"){
-    o.tilt=.20; o.lean=.05;
+    /* 低头、前身往下压，把头送向前爪，不然只是"站在那儿吐舌头" */
+    const e=Math.sin(Math.PI*k);
+    o.tilt=.20+.11*e; o.lean=.05+.05*e; o.dy=1.6*e; o.sy=1-.014*e;
   }else if(id==="yawn"){
     o.tilt=-.15; o.sy=1+.012*Math.sin(k*Math.PI);
   }else if(id==="hop"){
@@ -3732,16 +3950,47 @@ function drawHomeActMouth(){
       if(z>0) ctx.fillText("z",mx+(42+z*12)*cs,my-(28+z*15)*cs);
     }
   }else{
-    /* 舔爪：小舌头贴着嘴边一伸一缩 */
+    /* 舔爪：舌头在嘴边一伸一缩，前爪上留一道被舔湿的痕，
+       具体是哪个动作由头顶气泡点名——位图猫没有"抬爪到脸边"的帧 */
     const o=.5+.5*Math.sin(a.t*9);
-    ctx.globalAlpha=.9;
-    ctx.beginPath(); ellipse(ctx,mx-1*cs,my+(2+3*o)*cs,3.4*cs,(3.6+3.6*o)*cs);
+    ctx.globalAlpha=.94;
+    ctx.beginPath(); ellipse(ctx,mx-1*cs,my+(2+2.6*o)*cs,3.4*cs,(3.6+3.4*o)*cs);
     ctx.fillStyle="#E86A78"; ctx.fill();
-    ctx.lineWidth=1.3*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+    ctx.lineWidth=1.4*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+    const px=catXNow()+42*cs+(hp?hp.dx*cs:0), py=catGround()-46*cs;
+    ctx.globalAlpha=.26+.2*o;
+    ctx.beginPath(); ellipse(ctx,px,py,7*cs,3*cs,-.22);
+    ctx.fillStyle="#FFFDF4"; ctx.fill();
   }
   ctx.restore();
 }
-function drawHomeActFX(){ drawHomeActMouth(); drawHomeFly(); }
+/* 动作名气泡：点了猫必须让它"说一句"自己在干什么 */
+function drawHomeSay(){
+  const s=Home.say;
+  if(!s||!s.text) return;
+  const cs=L.cs, k=clamp(s.t/s.dur,0,1);
+  const a=k<.14?k/.14:(k>.78?Math.max(0,(1-k)/.22):1);
+  ctx.save();
+  ctx.globalAlpha=a;
+  ctx.font="800 "+Math.round(13*cs)+"px "+FONT;
+  const tw=ctx.measureText(s.text).width;
+  const w=tw+24*cs, h=26*cs;
+  /* 摆在猫的右上方：头顶是小按钮，气泡压上去会被按钮吃掉 */
+  const x=catXNow()+146*cs, y=catGround()-146*cs-Math.sin(Math.PI*Math.min(1,k*2.4))*4*cs;
+  ctx.beginPath(); rr(ctx,x-w/2,y-h/2,w,h,h/2);
+  ctx.fillStyle="#FFFDF4"; ctx.fill();
+  ctx.lineWidth=2*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+  /* 小尾巴指向猫 */
+  ctx.beginPath();
+  ctx.moveTo(x-w/2+6*cs,y+h/2-2*cs); ctx.lineTo(x-w/2-6*cs,y+h/2+9*cs); ctx.lineTo(x-w/2+16*cs,y+h/2-2*cs);
+  ctx.closePath(); ctx.fillStyle="#FFFDF4"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x-w/2+6*cs,y+h/2-1*cs); ctx.lineTo(x-w/2-6*cs,y+h/2+9*cs); ctx.lineTo(x-w/2+16*cs,y+h/2-1*cs);
+  ctx.lineWidth=2*cs; ctx.strokeStyle=P.ink; ctx.stroke();
+  ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillStyle=P.ink;
+  ctx.fillText(s.text,x,y+1);
+  ctx.restore();
+}
+function drawHomeActFX(){ drawHomeActMouth(); drawHomeFly(); drawHomeSay(); }
 
 /* 首页池塘：和闯关同一套有礁石、有水草的水体，只是水线更低、看得更远 */
 function drawHomePond(wy,dt){
@@ -3902,7 +4151,7 @@ function drawHomeFish(){
 
 /* ===================== 玩法说明 ===================== */
 const HOW_RULES=[
-  "点跃出水面的鱼。鱼身上有绿环，环缩完它就落回水里。",
+  "姜太公把鱼钓出水面。鱼身上有绿环，环缩完它就脱钩落回水里。",
   "猫会伸爪抢鱼：爪影上连着虚线的鱼就要被抢，抓住时机点它。",
   "爪快落下的瞬间点中＝拔河，再点一下把鱼抢回来，连击 +2。",
   "抢够目标条数过关。猫抢走一条，倒计时就少几秒，越往后扣得越狠。",
@@ -4072,6 +4321,7 @@ const TUT_STEPS=4;
 function startTut(){
   TUT.step=1; TUT.t=0; TUT.phase="ask"; TUT.ring=1; TUT.jt=0; TUT.pawK=0; TUT.tug=0; TUT.shake=0;
   TUT.fish=[{x:W*.34,y:L.waterY+96,vx:34},{x:W*.64,y:L.waterY+140,vx:-26}];
+  Game.fish=[];       /* 上一局的鱼别留在这儿，不然引导画面上会多出一条"幽灵鱼线" */
   Scene="tut"; Game.mode="play";
   Voice.play("tut_t1");
 }
@@ -4090,7 +4340,7 @@ function endTut(play){
 function tutMsg(){
   const T=TUT;
   if(T.step===1) return T.phase==="done"?"它跑了——水里的鱼碰不得":"先点一下水里那条鱼试试";
-  if(T.step===2) return T.phase==="done"?"抢到了！绿环缩完就落回水里":"等它跳出水面，绿环缩完之前点它";
+  if(T.step===2) return T.phase==="done"?"抢到了！绿环缩完就脱钩落回水里":"等它被钓出水面，绿环缩完之前点它";
   if(T.step===3){
     if(T.tug) return "拔住了——再点一下就能挣脱";
     if(T.phase==="done") return "挣脱成功，这样能拿 2 连击";
@@ -4171,6 +4421,7 @@ function drawTut(dt){
   ctx.fillStyle="#FDF6E8"; ctx.fillRect(0,0,W,H);
   drawBG(Game.t);
   drawPond(dt);
+  drawAngler();           /* 教学里也得有人钓，不然鱼凭空出水 */
   drawCatScene(dt);
   drawParticles(); drawFloaters();
 
@@ -4180,10 +4431,12 @@ function drawTut(dt){
 
   if(T.step===1){
     for(const f of T.fish) drawTutFish(f.x,f.y,20,0);
+    drawRodLine();                       /* 教学第一步：竿也在钓，只是还没中鱼 */
   }else if(T.step===2){
     drawTutFish(T.jx,T.jy,22,T.ring);
     // 水面涟漪
     ctx.beginPath(); ellipse(ctx,T.jx,L.waterY,30,7); ctx.fillStyle="rgba(255,255,255,.35)"; ctx.fill();
+    drawRodLine({x:T.jx,y:T.jy});        /* 这条鱼是被提出来的 */
   }else if(T.step===3){
     const fx=W*.60, fy=L.waterY-Math.min(H*.12,100);
     drawTutFish(fx,fy,22,0);
@@ -4205,6 +4458,7 @@ function drawTut(dt){
       ctx.strokeStyle="rgba(226,84,63,.9)"; ctx.stroke();
       ctx.restore();
     }
+    drawRodLine({x:fx,y:fy});
   }
   ctx.restore();
 
@@ -4455,6 +4709,7 @@ function drawActStage(x,y,w,h){
     const cur=SHOPDEMO.id||save.catAct||ids[0];
     const nx=ids[(ids.indexOf(cur)+1)%ids.length];
     SHOPDEMO.id=nx; SHOPDEMO.start=Game.t; Sfx.step();
+    try{ playActVoice(nx); }catch(e){}
   }});
 }
 
@@ -4660,8 +4915,10 @@ function drawPause(){
 function drawPlay(dt){
   drawBG(Game.t);
   drawPond(dt);
+  drawAngler();           /* 钓鱼的老头在鱼和猫后面：猫从他前面走过去才正常 */
   drawBasket();
   drawFishAll();          /* 水里/跃起的鱼在水面之后、猫之前：猫在岸边更靠前，鱼不该糊在猫身上 */
+  drawRodLine();          /* 鱼线压在鱼身上，鱼才像"被钩着提上来的" */
   drawCatScene(dt);
   drawBonePile();
   drawShadowLayer();

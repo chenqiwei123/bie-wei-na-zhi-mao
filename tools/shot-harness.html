@@ -121,9 +121,11 @@ try{
         var a = Game.fish[0], b = Game.fish[1] || Game.fish[0];
         a.x = W * 0.52; a.y = L.waterY + 40;
         startJump(a); a.jt = a.airT * 0.46; a.splashed = true; a.locked = false; a.feint = false;
+        updateJump(a, 0);
         if (b && b !== a){
-          b.x = W * 0.74; b.y = L.waterY + 46;
+          b.x = W * 0.68; b.y = L.waterY + 46;
           startJump(b); b.jt = b.airT * 0.24; b.splashed = true; b.locked = false; b.feint = false;
+          updateJump(b, 0);
         }
         spawnSplash(a.x, L.waterY, 14);
         Game.timeScale = 0;
@@ -262,6 +264,9 @@ try{
         } else if (sc === "profile"){
           save.avatar = ""; save.nickSet = 0;
           openProfile("home");
+        } else if (sc === "tut"){
+          startTut();
+          if (q.get("tstep")) { tutGo(+q.get("tstep")); }
         } else {
           Game.mode = "home"; Scene = sc;
         }
@@ -295,6 +300,8 @@ try{
       try{
         var at2 = +(q.get("att") || 0);
         Home.act = { id: actId, t: at2, dur: HOME_ACT_DUR[actId] || 1.6 };
+        /* 动作名气泡也摆出来，验收"点了到底演的是哪个动作" */
+        try{ Home.say = { text: HOME_ACT_SAY[actId] || "", t: Math.min(at2, .5), dur: 1.5 }; }catch(e){}
         if (actId === "pounceA" && !Home.fly){
           Home.fly = { x: catXNow() + 94 * L.cs, y: catGround() - 136 * L.cs,
                        t: at2, baseX: catXNow(), esc: 0, ph: 1 };
