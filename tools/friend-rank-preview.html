@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>好友榜开放数据域预览</title>
+<style>
+  html,body{margin:0;padding:0;background:#FDF6E8;font-family:"PingFang SC",sans-serif}
+  #wrap{padding:0}
+  /* 主域把 sharedCanvas 按面板尺寸画出来，这里同尺寸摆放，方便看真实排版 */
+  canvas{display:block}
+  #meta{font:600 11px/1.5 "PingFang SC";color:#8A7A6A;padding:6px 10px;white-space:pre}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="meta"></div>
+<script>
+window.onerror = function(m, s, l){
+  var el = document.getElementById("meta");
+  if (el) el.textContent = "JSERR " + m + " @" + l;
+};
+</script>
+<script>
+/* 主域面板尺寸（与 drawRank 一致）：vp 390x844 → cw=362, h=528 */
+var q = new URLSearchParams(location.search);
+var PW = +(q.get("w") || 362), PH = +(q.get("h") || 528), DPR = +(q.get("dpr") || 2);
+var N = +(q.get("n") || 8);            /* 好友数量 */
+var MYSTAR = +(q.get("mystar") || 9);  /* 我的星数 */
+
+var cv = document.getElementById("cv");
+cv.style.width = PW + "px"; cv.style.height = PH + "px";
+cv.width = Math.round(PW * DPR); cv.height = Math.round(PH * DPR);
+var g = cv.getContext("2d");
+g.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+/* ---- 假好友：星星递减，用时递增，制造真实排布 ---- */
+function kv(star, sec, nick, fish, done, av){
+  return {
+    nickname: nick,
+    avatarUrl: "",
+    KVDataList: [
+      {key:"best", value: JSON.stringify({wxgame:{score:star}})},
+      {key:"time", value: JSON.stringify({wxgame:{score:sec}})},
+      {key:"meta", value: JSON.stringify({nick:nick, fish:fish, done:done, av:av||""})}
+    ]
+  };
+}
+var NAMES = ["橘子汽水","隔壁老王的猫","一条小鱼干","摸鱼达人","猫猫队长","半夜不睡","喵喵拳","两只老虎","小鱼不哭","沙发土豆","橘子皮","打盹的鱼"];
+var FRIENDS = [];
+for (var i = 0; i < N; i++){
+  FRIENDS.push(kv(38 - i * 4, 288 + i * 14, NAMES[i % NAMES.length], 400 - i * 30, 9 - (i % 4), "p" + (i % 8)));
+}
+
+window.wx = {
+  _cb: null,
+  getSharedCanvas: function(){ return cv; },
+  onMessage: function(cb){ this._cb = cb; },
+  getFriendCloudStorage: function(o){ o.success({data: FRIENDS}); },
+  getUserCloudStorage: function(o){ o.success({KVDataList: []}); },   /* 模拟"自己托管数据读不到"，走主域兜底 */
+  getUserInfo: function(){},
+  createImage: function(){ return {onload:null, onerror:null, src:"", width:0, height:0}; }
+};
+</script>
+<!-- 构建产物里开放数据域的入口被重命名为 index.js（game.json 指向 open-data） -->
+<script src="../wechat-minigame/open-data/index.js"></script>
+<script>
+/* 主域 postMessage 的等价调用 */
+setTimeout(function(){
+  if (typeof wx === "undefined" || !wx._cb){
+    document.getElementById("meta").textContent = "NO_HOOK: wechat.js 没注册 onMessage";
+    return;
+  }
+  wx._cb({
+    type: "show", key: "best", keys: ["best","time","meta"],
+    nick: "抓鱼小猫",
+    me: { n: "抓鱼小猫", st: MYSTAR, sec: 363, fish: 37, done: 4, a: "p0" },
+    w: PW, h: PH, dpr: DPR
+  });
+  setTimeout(function(){
+    document.getElementById("meta").textContent =
+      "面板 " + PW + "x" + PH + " · dpr " + DPR + " · 好友 " + N + " 人 · 我 ★" + MYSTAR +
+      " · canvas " + cv.width + "x" + cv.height;
+  }, 300);
+}, 60);
+</script>
+</body>
+</html>

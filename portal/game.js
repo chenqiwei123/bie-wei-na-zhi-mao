@@ -6117,12 +6117,18 @@ function drawRank(dt){
   const cw=Math.min(W-28,440), cx=(W-cw)/2;
   const r=saveRecText(), cy=126, chh=62;
   uiCard(cx,cy,cw,chh);
+  /* 数据源跟着 tab 走：全服榜里的名次、差距都来自服务器，顶部这颗★也必须是服务器那份，
+     否则「我★9」和榜内我★20 同屏打架；好友榜发给开放数据域的就是本地存档，这里也回本地口径 */
+  const sv=(Rank.tab===0&&Rank.mine)?Rank.mine:null;
+  const tStar=sv?(+sv.st||0):r.starSum;
+  const tFish=sv?(+sv.s||0):r.catches;
+  const tSec =sv?(+sv.sec||0):(r.timeSum||0);
   /* 有自定义头像就画头像，没有才用猫头 chip */
   if(save.avatar||save.avatarPath) drawUserAvatar(save.avatar,"",cx+12,cy+8,46,true);
   else drawCatChip(cx+34,cy+chh/2,save.catSkin);
 
   const pos=Rank.myRank||rankMyPos();
-  const nickTxt=String(save.nick||"抓鱼小猫");
+  const nickTxt=String((sv&&sv.n)||save.nick||"抓鱼小猫");
   ctx.save();
   /* 「我」徽章：让人一眼认出自己那行 */
   ctx.beginPath(); rr(ctx,cx+56,cy+9,18,16,5);
@@ -6131,20 +6137,33 @@ function drawRank(dt){
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.fillText("我",cx+65,cy+17.5);
   ctx.textAlign="left"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
-  ctx.fillText(nickTxt,cx+80,cy+17);
+  ctx.fillText(fitText(nickTxt,Math.max(72,cw-250),"900 12.5px "+FONT),cx+80,cy+17);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
-  ctx.fillText("★"+r.starSum+" · 鱼 "+r.catches+" · 用时 "+(r.timeSum?fmtSec(r.timeSum):"--:--"),cx+80,cy+38);
-  ctx.textAlign="right"; ctx.font="900 11px "+FONT;
-  ctx.fillStyle = rankMode() ? (pos?P.orange:"rgba(36,28,24,.35)") : "rgba(36,28,24,.35)";
-  ctx.fillText(rankMode() ? (pos?("全服第 "+pos):"打一局就上榜") : "在线榜未开",cx+cw-60,cy+27);
-  if(rankMode() && pos>1){
-    const gap=Rank.gap||0;
-    ctx.font="800 8.5px "+FONT; ctx.fillStyle="rgba(232,118,60,.85)";
-    const upName=(Rank.mine&&Rank.mine.upName)||rankUpName();
-    ctx.fillText(gap>0?("差 "+gap+"★ 追上"+(upName||"上一名")):"同分，用时再快点",cx+cw-60,cy+47);
-  }else if(rankMode() && pos===1){
-    ctx.font="800 8.5px "+FONT; ctx.fillStyle="#C98A1E";
-    ctx.fillText("守擂中",cx+cw-60,cy+47);
+  ctx.fillText(fitText("★"+tStar+" · 鱼 "+tFish+" · 用时 "+(tSec?fmtSec(tSec):"--:--"),Math.max(96,cw-160),"800 10.5px "+FONT),cx+80,cy+38);
+  /* 这个渲染环境里 textAlign:'right' 会时灵时不灵（实测右端会跑出去压到按钮），
+     统一改成量好宽度再左对齐 */
+  const RGX=cx+cw-62;
+  const rt=function(t,y,font,color){
+    ctx.save(); ctx.font=font;
+    ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.fillStyle=color;
+    ctx.fillText(t,RGX-ctx.measureText(String(t)).width,y);
+    ctx.restore();
+  };
+  if(Rank.tab===1){
+    /* 好友榜：别把「全服第几」端到好友面前，那是另一张榜 */
+    rt("好友榜",cy+24,"900 11px "+FONT,"rgba(36,28,24,.42)");
+    rt("和好友比星",cy+40,"800 8.5px "+FONT,"rgba(232,118,60,.85)");
+  }else if(!rankMode()){
+    rt("在线榜未开",cy+24,"900 11px "+FONT,"rgba(36,28,24,.35)");
+  }else{
+    rt(pos?("全服第 "+pos):"打一局就上榜",cy+24,"900 11px "+FONT,pos?P.orange:"rgba(36,28,24,.35)");
+    if(pos>1){
+      const gap=Rank.gap||0;
+      const upName=(Rank.mine&&Rank.mine.upName)||rankUpName();
+      rt(gap>0?("差 "+gap+"★ 追上"+(upName||"上一名")):"同分，用时再快点",cy+40,"800 8.5px "+FONT,"rgba(232,118,60,.85)");
+    }else if(pos===1){
+      rt("守擂中",cy+40,"800 8.5px "+FONT,"#C98A1E");
+    }
   }
   ctx.restore();
 
@@ -6273,11 +6292,18 @@ function drawRankOnline(x,y,w,h,dt){
         ctx.textAlign="center"; ctx.fillText("我",nameX+nw+15,ry+rowH/2-6.5);
       }
       ctx.textAlign="left"; ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-      ctx.fillText("★"+star+(sec?(" · 用时 "+fmtSec(sec)):" · 用时 --:--"),nameX,ry+rowH/2+9);
+      ctx.fillText(sec?("用时 "+fmtSec(sec)):"用时 --:--",nameX,ry+rowH/2+9);
       ctx.restore();
 
-      ctx.textAlign="right"; ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.orange;
-      ctx.fillText("鱼 "+score,x+w-pad-4,ry+rowH/2);
+      /* 右侧两行，和好友榜画布一样：上面★（排序依据），下面鱼（累计战果）。
+         同样避开 textAlign:'right'，量宽左对齐才不会被裁掉 */
+      const rgx=x+w-pad-4;
+      const rtRow=function(t,y,font,color){
+        ctx.font=font; ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.fillStyle=color;
+        ctx.fillText(t,rgx-ctx.measureText(String(t)).width,y);
+      };
+      rtRow("★"+star,ry+rowH/2-7,"900 13.5px "+FONT,"#C98A1E");
+      rtRow("鱼 "+score,ry+rowH/2+9,"700 10px "+FONT,"rgba(36,28,24,.42)");
     }
 
     for(let i=0;i<max;i++){
@@ -6293,6 +6319,25 @@ function drawRankOnline(x,y,w,h,dt){
       rankRow(max+1,myRank,String(mr.n||save.nick||"抓鱼小猫"),
         (+mr.st||rr2.starSum),(+mr.sec||rr2.timeSum),(+mr.s||save.catches),true,ry+6,(mr.a||save.avatar));
     }else{
+      /* 榜刚起步（就几个人）时下面空得慌，补一块"往上冲"的提示，别像加载失败 */
+      const usedBot=y+4+max*rowH, roomLeft=y+h-28-usedBot;
+      if(rows.length<=4&&roomLeft>110){
+        const bxx=x+12, bww=w-24, bhh=Math.min(120,roomLeft-30);
+        const byy=usedBot+14;
+        ctx.save(); ctx.beginPath(); rr(ctx,bxx,byy,bww,bhh,14);
+        ctx.fillStyle="rgba(232,118,60,.06)"; ctx.fill();
+        if(ctx.setLineDash) ctx.setLineDash([6,5]);
+        ctx.lineWidth=2; ctx.strokeStyle="rgba(232,118,60,.42)"; ctx.stroke();
+        if(ctx.setLineDash) ctx.setLineDash([]); ctx.restore();
+        const c0=byy+bhh/2;
+        ctx.textAlign="center"; ctx.textBaseline="middle";
+        ctx.font="900 12.5px "+FONT; ctx.fillStyle="rgba(232,118,60,.95)";
+        ctx.fillText("榜才刚开张，挤进前列很容易",x+w/2,c0-20);
+        ctx.font="700 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.52)";
+        ctx.fillText("多打几关、把星星攒起来就能往上挪",x+w/2,c0+2);
+        ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.34)";
+        ctx.fillText("每周守住第一名，能领 100 鱼骨",x+w/2,c0+22);
+      }
       ctx.textAlign="center"; ctx.textBaseline="middle";
       if(Rank.stale && Rank.err){
         /* 网慢/失败但手里有上次数据：直接看，并给一个重试入口 */

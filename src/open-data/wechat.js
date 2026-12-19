@@ -168,77 +168,126 @@ function draw() {
   /* 固定行高：以前 rowH 跟着面板高度走，好友少的时候一行会撑成一整块，
      看着"列表很大"还只有一条信息。现在行高跟着字号走，一屏能看 9~12 行。 */
   const rowH = 52
-  const rightW = 76
-  const max = Math.max(1, Math.min(list.length, Math.floor((h - footer - 8) / rowH)))
-  let selfIdx = -1
+  const maxSlots = Math.max(1, Math.floor((h - footer - 8) / rowH))
 
-  for (let i = 0; i < max; i++) {
-    const p = list[i]
-    const y = 4 + i * rowH
-    if (p.self) selfIdx = i
+  /* 好友一多自己就会被挤出可见区——"榜上没有我"是最让人不服的地方，
+     所以自己也钉一行在榜底，前面拉一条虚线分隔（和全服榜一个做法）。 */
+  const meInfo = findSelf(list)
+  const pinned = !!(meInfo && meInfo.rank > maxSlots)
+  const shown = pinned ? Math.max(0, maxSlots - 1) : Math.min(list.length, maxSlots)
 
-    if (p.self) {
-      ctx.beginPath(); roundRect(ctx, pad - 4, y + 2, w - (pad - 4) * 2, rowH - 4, 12)
-      ctx.fillStyle = 'rgba(232,118,60,.15)'; ctx.fill()
-    } else if (i % 2 === 0) {
-      ctx.beginPath(); roundRect(ctx, pad - 4, y + 2, w - (pad - 4) * 2, rowH - 4, 12)
-      ctx.fillStyle = 'rgba(36,28,24,.045)'; ctx.fill()
-    }
+  for (let i = 0; i < shown; i++) drawRow(list[i], i, 4 + i * rowH)
 
-    // 名次（第一名加金冠）
-    const rankColor = i === 0 ? GOLD : (i === 1 ? '#8C8C8C' : (i === 2 ? '#B4713A' : 'rgba(36,28,24,.42)'))
-    const rankX = pad + 10
-    if (i === 0) drawCrown(rankX, y + 10)
-    drawText(String(i + 1), rankX, y + rowH / 2 + (i === 0 ? 4 : 0), i < 3 ? 15 : 13, rankColor, 'center', '900')
-
-    // 头像
-    const as = Math.min(34, rowH - 16)
-    const ax = pad + 24, ay = y + (rowH - as) / 2
-    drawAvatar(p, ax, ay, as)
-
-    // 昵称 + 第二行
-    const nameX = ax + as + 8
-    const badgeW = p.self ? 24 : 0
-    const clipW = Math.max(24, w - nameX - rightW - badgeW - pad)
-    ctx.save(); ctx.beginPath(); ctx.rect(nameX, y, clipW, rowH); ctx.clip()
-    drawText(p.name, nameX, y + rowH / 2 - 7, 12.5, INK, 'left', '900')
-    drawText((p.done ? p.done + '关 · ' : '') + '用时 ' + fmt(p.sec),
-      nameX, y + rowH / 2 + 8, 10, 'rgba(36,28,24,.48)', 'left', '700')
+  let usedBottom = 4 + shown * rowH
+  if (pinned) {
+    const sepY = usedBottom + 9
+    ctx.save()
+    ctx.strokeStyle = 'rgba(36,28,24,.16)'; ctx.lineWidth = 1.5
+    if (ctx.setLineDash) ctx.setLineDash([5, 5])
+    ctx.beginPath(); ctx.moveTo(pad + 2, sepY); ctx.lineTo(w - pad - 2, sepY); ctx.stroke()
+    if (ctx.setLineDash) ctx.setLineDash([])
     ctx.restore()
+    drawRow(list[meInfo.rank - 1], meInfo.rank - 1, sepY + 7)
+    usedBottom = sepY + 7 + rowH
+  }
 
-    if (p.self) {
-      const nw = Math.min(clipW, measure(p.name, 12.5, '900'))
-      const bw = 24, bh = 14, bx = nameX + nw + 5
-      if (bx + bw <= w - rightW - pad) {
-        ctx.beginPath(); roundRect(ctx, bx, y + rowH / 2 - 14, bw, bh, 5)
-        ctx.fillStyle = ORANGE; ctx.fill()
-        drawText('我', bx + bw / 2, y + rowH / 2 - 7, 9, '#FFF6E8', 'center', '900')
-      }
-    }
+  let selfVisible = pinned
+  for (let i = 0; i < shown; i++) if (list[i].self) selfVisible = true
 
-    /* 右侧两列不用 textAlign:'right'，自己量宽左对齐：某些基础库版本下
-       'right' 不生效会把 ★ / 鱼 直接画到画布外，右侧信息就"消失"了。 */
-    const starTxt = '★' + p.star
-    drawText(starTxt, w - pad - 2 - measure(starTxt, 13.5, '900'), y + rowH / 2 - 7, 13.5, GOLD, 'left', '900')
-    const fishTxt = '鱼 ' + (p.fish || 0)
-    drawText(fishTxt, w - pad - 2 - measure(fishTxt, 9.5, '700'), y + rowH / 2 + 8, 9.5, 'rgba(36,28,24,.42)', 'left', '700')
+  /* 好友不多的时候下面会空一大片：补一块引导，别让人以为榜没加载完 */
+  const roomLeft = h - footer - 8 - usedBottom
+  let tailY = h - 13          /* 差距提示默认贴底；有引导卡时跟着卡走，别孤零零漂在最后 */
+  if (shown <= 5 && roomLeft > 104) {
+    const bx = pad - 2, bw = w - (pad - 2) * 2
+    /* 卡紧贴列表下方：紧跟内容比悬在半空更像"这就是全部" */
+    const bh = Math.min(120, roomLeft - 30)
+    const by = usedBottom + 14
+    ctx.save()
+    ctx.beginPath()
+    roundRect(ctx, bx, by, bw, bh, 14)
+    ctx.fillStyle = 'rgba(232,118,60,.06)'; ctx.fill()
+    ctx.setLineDash([6, 5])
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(232,118,60,.42)'; ctx.stroke()
+    ctx.setLineDash([])
+    ctx.restore()
+    const cy0 = by + bh / 2
+    drawText('好友还不多，榜有点冷清', w / 2, cy0 - 20, 12.5, 'rgba(232,118,60,.95)', 'center', '900')
+    drawText('把游戏分享给好友，一点就进', w / 2, cy0 + 2, 10.5, 'rgba(36,28,24,.52)', 'center', '700')
+    drawText('好友越多，这个榜越有意思', w / 2, cy0 + 22, 10, 'rgba(36,28,24,.34)', 'center', '700')
+    tailY = Math.min(h - 13, by + bh + 26)
   }
 
   // 底部：把自己和上一名的差距写在明面上，制造"再打一关就能反超"的冲动
-  const me = findSelf(list)
+  const me = meInfo
   if (list.length === 1 && list[0].self) {
-    drawText('好友榜现在只有你，分享出去抢鱼', w / 2, h - 13, 10.5, 'rgba(36,28,24,.40)', 'center', '700')
-  } else if (me && me.rank > max) {
-    drawText('你排第 ' + me.rank + ' 名 · ' + (me.gapStar > 0 ? '再攒 ' + me.gapStar + ' 颗星追上前面' : '追上前面只差一点用时'),
-      w / 2, h - 13, 10.5, 'rgba(232,118,60,.95)', 'center', '900')
+    drawText('好友榜现在只有你，分享出去抢鱼', w / 2, tailY, 10.5, 'rgba(36,28,24,.40)', 'center', '700')
+  } else if (me && me.rank > maxSlots) {
+    /* 差得远还说"再打一关"就假了，按差距给不同说法 */
+    const tail = me.gapStar <= 0 ? '追上前面只差一点用时'
+      : (me.gapStar <= 3 ? '再攒 ' + me.gapStar + ' 颗星就能挤进来'
+        : '还差 ' + me.gapStar + '★，慢慢追')
+    drawText('你排第 ' + me.rank + ' 名 · ' + tail, w / 2, tailY, 10.5, 'rgba(232,118,60,.95)', 'center', '900')
   } else if (me && me.rank > 1) {
-    drawText(me.gapStar > 0 ? '距上一名差 ' + me.gapStar + '★，再打一关就能反超' : '同星，比上一名快 1 秒就能反超',
-      w / 2, h - 13, 10.5, 'rgba(232,118,60,.95)', 'center', '900')
+    drawText(me.gapStar <= 0 ? '同星，比上一名快 1 秒就能反超'
+      : (me.gapStar <= 3 ? '距上一名差 ' + me.gapStar + '★，再打一关就能反超'
+        : '距上一名差 ' + me.gapStar + '★，多打几关攒星'),
+    w / 2, tailY, 10.5, 'rgba(232,118,60,.95)', 'center', '900')
   } else if (me && me.rank === 1) {
-    drawText('你现在是好友里的第一名，守住它', w / 2, h - 13, 10.5, GOLD, 'center', '900')
-  } else if (selfIdx < 0) {
-    drawText('打一关就会出现在好友榜里', w / 2, h - 13, 10.5, 'rgba(36,28,24,.36)', 'center', '700')
+    drawText('你现在是好友里的第一名，守住它', w / 2, tailY, 10.5, GOLD, 'center', '900')
+  } else if (!selfVisible) {
+    drawText('打一关就会出现在好友榜里', w / 2, tailY, 10.5, 'rgba(36,28,24,.36)', 'center', '700')
   }
+}
+
+/* 画一行：名次 + 头像 + 昵称/关数用时 + ★/鱼，自己那行整行标橙 */
+function drawRow(p, i, y) {
+  const w = view.w, pad = 12, rowH = 52, rightW = 76
+
+  if (p.self) {
+    ctx.beginPath(); roundRect(ctx, pad - 4, y + 2, w - (pad - 4) * 2, rowH - 4, 12)
+    ctx.fillStyle = 'rgba(232,118,60,.15)'; ctx.fill()
+  } else if (i % 2 === 0) {
+    ctx.beginPath(); roundRect(ctx, pad - 4, y + 2, w - (pad - 4) * 2, rowH - 4, 12)
+    ctx.fillStyle = 'rgba(36,28,24,.045)'; ctx.fill()
+  }
+
+  // 名次（第一名加金冠）
+  const rankColor = i === 0 ? GOLD : (i === 1 ? '#8C8C8C' : (i === 2 ? '#B4713A' : 'rgba(36,28,24,.42)'))
+  const rankX = pad + 10
+  if (i === 0) drawCrown(rankX, y + 10)
+  drawText(String(i + 1), rankX, y + rowH / 2 + (i === 0 ? 4 : 0), i < 3 ? 15 : 13, rankColor, 'center', '900')
+
+  // 头像
+  const as = Math.min(34, rowH - 16)
+  const ax = pad + 24, ay = y + (rowH - as) / 2
+  drawAvatar(p, ax, ay, as)
+
+  // 昵称 + 第二行
+  const nameX = ax + as + 8
+  const badgeW = p.self ? 24 : 0
+  const clipW = Math.max(24, w - nameX - rightW - badgeW - pad)
+  ctx.save(); ctx.beginPath(); ctx.rect(nameX, y, clipW, rowH); ctx.clip()
+  drawText(p.name, nameX, y + rowH / 2 - 7, 12.5, INK, 'left', '900')
+  drawText((p.done ? p.done + '关 · ' : '') + '用时 ' + fmt(p.sec),
+    nameX, y + rowH / 2 + 8, 10, 'rgba(36,28,24,.48)', 'left', '700')
+  ctx.restore()
+
+  if (p.self) {
+    const nw = Math.min(clipW, measure(p.name, 12.5, '900'))
+    const bw = 24, bh = 14, bx = nameX + nw + 5
+    if (bx + bw <= w - rightW - pad) {
+      ctx.beginPath(); roundRect(ctx, bx, y + rowH / 2 - 14, bw, bh, 5)
+      ctx.fillStyle = ORANGE; ctx.fill()
+      drawText('我', bx + bw / 2, y + rowH / 2 - 7, 9, '#FFF6E8', 'center', '900')
+    }
+  }
+
+  /* 右侧两列不用 textAlign:'right'，自己量宽左对齐：某些基础库版本下
+     'right' 不生效会把 ★ / 鱼 直接画到画布外，右侧信息就"消失"了。 */
+  const starTxt = '★' + p.star
+  drawText(starTxt, w - pad - 2 - measure(starTxt, 13.5, '900'), y + rowH / 2 - 7, 13.5, GOLD, 'left', '900')
+  const fishTxt = '鱼 ' + (p.fish || 0)
+  drawText(fishTxt, w - pad - 2 - measure(fishTxt, 9.5, '700'), y + rowH / 2 + 8, 9.5, 'rgba(36,28,24,.42)', 'left', '700')
 }
 
 function findSelf(list) {
