@@ -228,8 +228,10 @@ const Sfx={
   resume(){
     if(!this.ctx) this.init();
     try{ if(this.ctx&&this.ctx.state==="suspended") this.ctx.resume(); }catch(e){}
+    try{ CatVoice.warmup(); }catch(e){}   /* 顺手把猫叫预加载，第一次别卡 */
   },
-  setMuted(m){ this.muted=m; if(this.master) this.master.gain.value=m?0:0.42; },
+  setMuted(m){ this.muted=m; if(this.master) this.master.gain.value=m?0:0.42;
+    try{ CatVoice.setMuted(m); }catch(e){} },
   t(){ return this.ctx?this.ctx.currentTime:0; },
   tone(o){
     if(!this.ctx||this.muted) return;
@@ -358,6 +360,43 @@ const Sfx={
   yawnSfx(){ this.tone({f:320,f2:140,dur:.5,type:"sine",vol:.13}); },
   star(i){ const f=[659,784,988][clamp(i,0,2)]; this.tone({f,dur:.2,type:"triangle",vol:.2}); this.tone({f:f*1.5,dur:.14,type:"sine",vol:.1,delay:.05}); },
 };
+/* ---------- 猫叫（拟人化语音，走 InnerAudioContext） ----------
+   猫不是只会"喵"，它有人设：抢到鱼先"哈"你一声，被你连抓几条会不耐烦地"嗯——"，
+   你连击起来它急得连叫两声（内个内个）。三段音频各自独立实例，节流后叠不出噪音。 */
+const CatVoice={
+  pool:{},on:true,warm:false,lastAt:{},
+  gap:{meow:850,ha:1100,huh:1500},
+  names:["meow","ha","huh"],
+  warmup(){
+    if(this.warm||!WX||!WX.createInnerAudioContext) return;
+    this.warm=true;
+    for(const n of this.names){
+      try{
+        const a=WX.createInnerAudioContext();
+        a.src=(IS_ALIPAY?"/":"")+"audio/cat_"+n+".mp3";
+        a.volume=0.72;
+        this.pool[n]=a;
+      }catch(e){}
+    }
+  },
+  setMuted(m){ this.on=!m; if(m) this.stopAll(); },
+  stopAll(){ for(const k in this.pool){ try{ this.pool[k].stop(); }catch(e){} } },
+  /* p：触发概率，避免每条鱼都叫；间隔不够直接丢弃 */
+  play(name,p){
+    if(!this.on) return;
+    if(!this.warm) this.warmup();
+    const a=this.pool[name];
+    if(!a) return;
+    const now=Date.now();
+    if(now-(this.lastAt[name]||0)<(this.gap[name]||1000)) return;
+    if(p!=null&&p<1&&Math.random()>p) return;
+    this.lastAt[name]=now;
+    try{ a.stop(); }catch(e){}
+    try{ a.seek(0); }catch(e){}
+    try{ a.play(); }catch(e){}
+  }
+};
+
 /* ---------- 语音（教学配音，走 InnerAudioContext） ---------- */
 const Voice={
   pool:{},on:true,armed:false,
@@ -1180,7 +1219,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.7.7","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.7.8","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -2717,9 +2756,10 @@ function pounceHit(P){
     f.to=basketPos(); f.flyT=0; f.hold=0; f.arcH=0;
   }
   spawnSpark(fx,fy,P.crit?18:9,P.crit?P.red:P.gold);
-  if(P.crit){ floatText(fx,fy-26*cs,"挣脱！+2","#E2543F",23); Sfx.tugWin(); }
+  if(P.crit){ floatText(fx,fy-26*cs,"挣脱！+2","#E2543F",23); Sfx.tugWin(); CatVoice.play("meow",0.5); }
   else if(f&&f.sp===3){ floatText(fx,fy-22*cs,"金鳞 +2","#C8892A",22); Sfx.pop(); Sfx.combo(Game.combo); }
   else { floatText(fx,fy-22*cs,"+1","#241C18",22); Sfx.pop(); Sfx.combo(Game.combo); }
+  CatVoice.play("huh",0.34);           /* 被你连着抓：猫开始不耐烦 */
   Native.tap(P.crit?"heavy":"medium");
   Game.shake=Math.min(Game.shake+.18,.75);
 }
@@ -2850,7 +2890,7 @@ function catchFish(f,crit){
   if(Game.combo>(save.bestCombo||0)) save.bestCombo=Game.combo;
   /* 连击里程碑当场给骨头：让"再抢一条"立刻有回报，而不是等到结算才知道 */
   const mile={5:5,10:8,15:12,20:20,30:30}[Game.combo]||0;
-  if(mile>0){ save.bones+=mile; toast("连击 ×"+Game.combo+" · 鱼骨 +"+mile); Sfx.coin(); }
+  if(mile>0){ save.bones+=mile; toast("连击 ×"+Game.combo+" · 鱼骨 +"+mile); Sfx.coin(); CatVoice.play("meow",1); }
   Game.shake=Math.min(Game.shake+(crit?.55:.10),.7);
   /* 猫先冲过去，爪子碰到鱼的瞬间才出火花和音效，动作和反馈才对得上 */
   const pn=startPounce(f);
@@ -2888,6 +2928,7 @@ function startTug(f){
   f.state="tug"; f.tugT=0;
   Game.tug={f,t:0,dur:.42};
   Sfx.tugStart(); setMood("alert",.6); Game.shake=.22;
+  CatVoice.play("huh",0.55);            /* 被抓住尾巴的那种不爽 */
   if(Game.hintT>0){ Game.hintMsg="拔住了！再点一下挣脱"; Game.hintMsgT=1.4; }
 }
 
@@ -2909,6 +2950,7 @@ function catTake(f){
   Game.paw.state="grip"; Game.paw.t=0; Game.paw.dur=.5;
   Game.paw.from={x:fx,y:fy}; Game.paw.item=f;
   Sfx.slam(); Sfx.burp(); setMood("smug",1.2);
+  CatVoice.play("ha",0.85);            /* 猫抢到鱼：得意地“哈”一声 */
   floatText(fx,fy-f.r*2,"猫吃到了","#E2543F",20);
   Game.shake=Math.max(Game.shake,.4);
   /* 猫每抢走一条，直接扣本关的 penalty 秒 */
@@ -2987,6 +3029,7 @@ function startPerform(){
   Game.paw.state="rest"; Game.paw.item=null; Game.paw.t=0;
   setMood(Game.perform.rage?"angry":"shock",0); Game.cat.tongue=0;
   Sfx.musicBox();
+  CatVoice.play("huh",0.7);              /* 开始结算：猫不服气地“嗯——” */
   Portal.stop(); Portal.happy(); Portal.midgame();
 }
 
@@ -3031,6 +3074,7 @@ function endMatch(reason){
   Scene="over";
   Native.gcSubmit(save.catches||0);
   Sfx.fail(); setMood("smug",2);
+  CatVoice.play("ha",1);               /* 猫赢了，嘲笑你一句 */
   Portal.stop(); Portal.midgame();
 }
 
