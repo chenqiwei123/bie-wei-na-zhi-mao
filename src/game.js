@@ -3851,13 +3851,17 @@ function updateHome(dt){
 function actPose(id,k,fly){
   const o={pose:"idle",dx:0,dy:0,sx:1,sy:1,tilt:null,lean:0};
   if(id==="stretch"){
-    if(k<.26){ o.pose="crouch"; o.sy=.93; o.sx=1.03; o.dy=2; }
-    else if(k<.70){
-      const e=Math.sin(Math.PI*clamp((k-.26)/.44,0,1));
-      o.pose="reach"; o.dy=-7*e; o.sy=1+.035*e; o.sx=1-.02*e;
+    /* 伸懒腰 = 先塌下去、再把前身往前送、头压低。只有 stride 的 reach 帧，
+       所以靠"拉长 + 下压 + 低头"三样一起做，才不像准备扑 */
+    if(k<.24){ o.pose="crouch"; o.sy=.93; o.sx=1.03; o.dy=2; o.tilt=.10; }
+    else if(k<.72){
+      const e=Math.sin(Math.PI*clamp((k-.24)/.48,0,1));
+      o.pose="reach"; o.dy=2.4*e; o.sy=1+.055*e; o.sx=1-.03*e;
+      o.tilt=.13-.02*e; o.lean=.05*e;
     }else{
-      const e=(k-.70)/.30;
+      const e=(k-.72)/.28;
       o.sy=1-.02*Math.sin(e*Math.PI);
+      o.tilt=.05*(1-e);
     }
   }else if(id==="lick"){
     /* 低头、前身往下压，把头送向前爪，不然只是"站在那儿吐舌头" */
@@ -3932,40 +3936,62 @@ function drawHomeFly(){
   ctx.moveTo(0,-3.6*cs); ctx.lineTo(3.4*cs,-8.4*cs); ctx.stroke();
   ctx.restore();
 }
-/* 舔爪 / 打哈欠的嘴部表现：跟着动作进度走，不依赖一次性特效 */
-function drawHomeActMouth(){
-  const a=Home.act;
-  if(!a||(a.id!=="lick"&&a.id!=="yawn")) return;
-  if(Home.fly) return;
-  const k=clamp(a.t/a.dur,0,1), cs=L.cs, hp=homeActPose();
-  /* 位图猫是 3/4 侧脸，嘴在身体中心偏右一点；这里单独算，别蹭闯关那套偏移 */
-  const mx=catXNow()+33*cs+(hp?hp.dx*cs:0), my=catGround()-99*cs;
+/* 动作的嘴部：打哈欠张嘴冒 z z，舔爪吐舌、爪上留湿痕。
+   首页和商店试演台共用一套，参数是"猫脚底中心"和猫的绘制缩放 */
+function drawActMouthAt(id,k,t,cx,cy,s){
+  if(id==="stretch"){
+    return;
+  }
+  if(id!=="yawn"&&id!=="lick") return;
+  const mx=cx+33*s, my=cy-99*s;
   ctx.save();
-  if(a.id==="yawn"){
-    const o=Math.sin(Math.PI*k);
-    ctx.beginPath(); ellipse(ctx,mx,my+2*cs,(5.5+7*o)*cs,(3+6*o)*cs);
+  if(id==="yawn"){
+    const o=Math.sin(Math.PI*clamp(k,0,1));
+    ctx.beginPath(); ellipse(ctx,mx,my+2*s,(5.5+7*o)*s,(3+6*o)*s);
     ctx.fillStyle="#7A2A22"; ctx.fill();
-    ctx.lineWidth=1.6*cs; ctx.strokeStyle=P.ink; ctx.stroke();
-    ctx.font="800 "+Math.round(12*cs)+"px "+FONT;
+    ctx.lineWidth=1.6*s; ctx.strokeStyle=P.ink; ctx.stroke();
+    ctx.font="800 "+Math.round(Math.max(10,12*s))+"px "+FONT;
     ctx.fillStyle="rgba(36,28,24,.5)";
     for(let i=0;i<3;i++){
       const z=k*3-i;
-      if(z>0) ctx.fillText("z",mx+(42+z*12)*cs,my-(28+z*15)*cs);
+      if(z>0) ctx.fillText("z",mx+(42+z*12)*s,my-(28+z*15)*s);
     }
   }else{
-    /* 舔爪：舌头在嘴边一伸一缩，前爪上留一道被舔湿的痕，
-       具体是哪个动作由头顶气泡点名——位图猫没有"抬爪到脸边"的帧 */
-    const o=.5+.5*Math.sin(a.t*9);
-    ctx.globalAlpha=.94;
-    ctx.beginPath(); ellipse(ctx,mx-1*cs,my+(2+2.6*o)*cs,3.4*cs,(3.6+3.4*o)*cs);
+    const o=.5+.5*Math.sin(t*9);
+    ctx.globalAlpha=.96;
+    ctx.beginPath(); ellipse(ctx,mx-1*s,my+(2+2.8*o)*s,4.2*s,(4.4+3.8*o)*s);
     ctx.fillStyle="#E86A78"; ctx.fill();
-    ctx.lineWidth=1.4*cs; ctx.strokeStyle=P.ink; ctx.stroke();
-    const px=catXNow()+42*cs+(hp?hp.dx*cs:0), py=catGround()-46*cs;
-    ctx.globalAlpha=.26+.2*o;
-    ctx.beginPath(); ellipse(ctx,px,py,7*cs,3*cs,-.22);
+    ctx.lineWidth=1.4*s; ctx.strokeStyle=P.ink; ctx.stroke();
+    /* "啧、啧"两个拟声字：位图猫没有抬爪帧，硬补一只爪会像贴片，
+       改用字+声把"在舔"点出来，跟 cat_lick.mp3 的啧啧声对上 */
+    ctx.font="800 "+Math.round(Math.max(9,10*s))+"px "+FONT;
+    for(let i=0;i<2;i++){
+      const z=k*2.4-i*.55;
+      if(z>0&&z<2){
+        ctx.globalAlpha=clamp(1.5-Math.abs(z-.5),0,1)*.72;
+        ctx.fillStyle="rgba(36,28,24,.6)";
+        ctx.fillText("啧",mx+(46+i*10)*s,my-(14+i*12)*s);
+      }
+    }
+    /* 爪上被舔湿的一道水光：原来的白色在浅爪上看不见，换成偏青的亮边 */
+    ctx.globalAlpha=.34+.24*o;
+    const px=cx+42*s, py=cy-46*s;
+    ctx.beginPath(); ellipse(ctx,px,py,7.4*s,3.2*s,-.22);
+    ctx.fillStyle="#BFE9EC"; ctx.fill();
+    ctx.globalAlpha=.5+.2*o;
+    ctx.beginPath(); ellipse(ctx,px-2*s,py-1*s,3.6*s,1.4*s,-.22);
     ctx.fillStyle="#FFFDF4"; ctx.fill();
   }
   ctx.restore();
+}
+/* 舔爪 / 打哈欠的嘴部表现：跟着动作进度走，不依赖一次性特效 */
+function drawHomeActMouth(){
+  const a=Home.act;
+  if(!a||(a.id!=="lick"&&a.id!=="yawn"&&a.id!=="stretch")) return;
+  if(Home.fly) return;
+  const k=clamp(a.t/a.dur,0,1), cs=L.cs, hp=homeActPose();
+  /* 位图猫是 3/4 侧脸，嘴在身体中心偏右一点；这里单独算，别蹭闯关那套偏移 */
+  drawActMouthAt(a.id,k,a.t,catXNow()+(hp?hp.dx*cs:0),catGround(),cs);
 }
 /* 动作名气泡：点了猫必须让它"说一句"自己在干什么 */
 function drawHomeSay(){
@@ -4565,7 +4591,7 @@ function drawShop(){
   sticker("猫咪小动作",W*.5,86,Math.min(W*.105,36),P.orange);
 
   const list=shopList();
-  const rowH=list.length>5?56:74, headH=92+96, footH=74;
+  const rowH=list.length>5?52:64, headH=92+152, footH=70;
   const w=Math.min(W-24,430);
   const h=Math.min(headH+list.length*rowH+footH,H-176);
   const x=(W-w)/2, y=Math.max(112,(H-h)/2);
@@ -4594,8 +4620,8 @@ function drawShop(){
     HITS.push({x:tx,y:ty,w:tw,h:32,fn:(function(i){ return function(){ SHOP.tab=i; Sfx.step(); }; })(i)});
   }
 
-  /* 试演台 */
-  drawActStage(x+18,y+90,w-36,88);
+  /* 试演台：150 高才装得下一只看得清动作的猫 */
+  drawActStage(x+18,y+90,w-36,146);
 
   const lx=x+18, lw=w-36;
   const bw2=84, bx2=lx+lw-bw2-8;
@@ -4612,7 +4638,10 @@ function drawShop(){
     ctx.restore();
     /* 点整行就在试演台里演这个动作（按钮区后压，点按钮不会误触） */
     HITS.push({x:lx,y:ry,w:lw-96,h:rowH-10,fn:(function(id){ return function(){
-      SHOPDEMO.id=id; SHOPDEMO.start=Game.t; Sfx.step();
+      /* 从动作的 42% 处开演：k=0 是"正在塌下去"，和站着没区别，
+         玩家点完第一眼什么都看不到，就会觉得"动作没表现" */
+      SHOPDEMO.id=id; SHOPDEMO.start=Game.t-(HOME_ACT_DUR[id]||1.6)*.42;
+      Sfx.step(); try{ playActVoice(id); }catch(e){}
     }; })(it.id)});
 
     const px=lx+40, py=ry+(rowH-10)/2;
@@ -4679,7 +4708,8 @@ function drawActStage(x,y,w,h){
     ctx.stroke(); ctx.restore();
   }
   /* 猫 */
-  const sc=clamp(h*.0084,.20,.40);
+  /* 猫：台子只有 88 高时猫才 60 像素，动作根本看不清，现在放宽到 0.62 */
+  const sc=clamp(h*.0084,.20,.62);
   const groundY=y+h*.94;
   const pose=actPose(demo.id,demo.k,{x:26,baseX:0});
   ctx.save(); ctx.globalAlpha=.16; ctx.fillStyle="#0C2E33";
@@ -4695,6 +4725,9 @@ function drawActStage(x,y,w,h){
   Game.poseHold=null;
   ctx.restore();
   c.headTilt=old.tilt; c.lean=old.lean; c.squash=old.sq; c.flip=old.flip;
+  /* 试演台同样要演"嘴"：不然打哈欠只是低头、舔爪只是凑近，看不出来 */
+  drawActMouthAt(demo.id,demo.k,clamp(Game.t-SHOPDEMO.start,0,99),
+                 x+w*.5+pose.dx*sc,groundY+pose.dy*sc,sc);
   ctx.restore();
   /* 边框 + 角标 */
   ctx.save();
@@ -4711,7 +4744,8 @@ function drawActStage(x,y,w,h){
     const ids=ACTIONS.map(function(a){ return a.id; });
     const cur=SHOPDEMO.id||save.catAct||ids[0];
     const nx=ids[(ids.indexOf(cur)+1)%ids.length];
-    SHOPDEMO.id=nx; SHOPDEMO.start=Game.t; Sfx.step();
+    SHOPDEMO.id=nx; SHOPDEMO.start=Game.t-(HOME_ACT_DUR[nx]||1.6)*.42;
+    Sfx.step();
     try{ playActVoice(nx); }catch(e){}
   }});
 }

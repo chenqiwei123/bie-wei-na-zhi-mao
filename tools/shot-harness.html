@@ -313,6 +313,20 @@ try{
     }, at + 400);
   }
 
+  /* 钉住商店试演台的某个动作（?scene=shop&sdemo=yawn&sat=0.8） */
+  var sdId = q.get("sdemo");
+  if (sdId){
+    setTimeout(function(){
+      try{
+        var st2 = +(q.get("sat") || 0.6);
+        SHOPDEMO.id = sdId;
+        SHOPDEMO.start = Game.t - st2;
+        window.update = function(){ SHOPDEMO.start = Game.t - st2; };
+        if (typeof render === "function") render(0.016);
+      }catch(e){ document.title = "SDEMOERR " + e.message; }
+    }, at + 400);
+  }
+
   if (q.get("probe")){    setTimeout(function(){
       var steps = +(q.get("sim") || 0);
       if (steps > 0) { for (var i = 0; i < steps; i++) update(0.05); }
