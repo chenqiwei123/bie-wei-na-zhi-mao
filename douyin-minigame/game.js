@@ -347,6 +347,12 @@ const Sfx={
   /* 落水 / 假跳出 */
   plop(){ this.tone({f:420,f2:120,dur:.14,type:"sine",vol:.34});
           this.noiseHit({dur:.08,vol:.10,freq:900,type:"lowpass",delay:.02}); },
+  /* 鱼咬钩：钩尖被吸住的那种"嗒+噗"，很短，不能盖过后面提竿 */
+  bite(){ this.noiseHit({dur:.05,vol:.16,freq:1700,q:1.6,type:"bandpass"});
+          this.tone({f:230,f2:110,dur:.08,type:"sine",vol:.18,delay:.005}); },
+  /* 提竿收线：线绷起来"嗖"一声往上一挑 */
+  reel(){ this.tone({f:620,f2:1320,dur:.16,type:"triangle",vol:.13});
+          this.noiseHit({dur:.13,vol:.08,freq:3400,q:.9,type:"highpass",delay:.01}); },
   /* 最后 10 秒心跳 */
   heart(){ this.tone({f:70,f2:44,dur:.12,type:"sine",vol:.42});
            this.tone({f:58,f2:38,dur:.10,type:"sine",vol:.26,delay:.16}); },
@@ -1053,10 +1059,10 @@ function drawLockIcon(x,y,s,col){
 }
 
 function drawFishRing(f,rem,col){
-  const rx=f.r*1.62, ry=f.r*1.28;
+  const rx=f.r*1.56, ry=f.r*1.22;
   ctx.save();
   ctx.lineCap="round";
-  ctx.strokeStyle="rgba(255,251,242,.52)"; ctx.lineWidth=Math.max(3,f.r*.28);
+  ctx.strokeStyle="rgba(255,251,242,.34)"; ctx.lineWidth=Math.max(2.4,f.r*.17);
   ctx.beginPath(); ctx.ellipse(f.x,f.y,rx,ry,0,0,TAU); ctx.stroke();
   if(rem>.004){
     ctx.strokeStyle=col;
@@ -2191,7 +2197,7 @@ function drawJumpFish(f){
   }
   const rem=clamp(1-(f.jt-f.riseT)/Math.max(.05,f.airT-f.riseT),0,1);
   if(!tug){
-    const ringCol=(rem<.34)?"#E2543F":"#3E7A30";
+    const ringCol=(rem<.34)?"#E2543F":"#D9A13C";
     drawFishRing(f,rem,ringCol);
   }
   if(f.locked&&!f.feint&&rem>.2){
@@ -2272,56 +2278,118 @@ function drawFishAll(){
 /* 玩法成立的前提在这里：鱼不是自己蹦出水面的，是竿子把它提上来的。
    人坐在滩上靠右，长竿从左肩挑到水面上方，鱼线从竿尖垂到鱼嘴上。
    猫要抢的是"鱼已经被提出水、但还没进鱼篓"的那一下。 */
-const ROD={ kickAt:-9 };
+const ROD={ kickAt:-9, dipAt:-9 };
 function rodGeom(){
   const cs=L.cs;
+  /* 咬钩：鱼在拽钩，竿先被往下点一下（dip），人才跟着提竿（kick）。
+     两段错开才像"人在反应"，同帧一起动会像竿自己在抖 */
+  const kd=clamp((Game.t-ROD.dipAt)/.26,0,1);
+  const dip=Math.sin(Math.PI*kd)*6*cs;
   const k=clamp((Game.t-ROD.kickAt)/.42,0,1);
-  const kick=Math.sin(Math.PI*k)*9*cs;          /* 提竿：中鱼瞬间竿尖往上弹 */
+  const kick=Math.sin(Math.PI*k)*13*cs;
   return {
     cs:cs,
-    ax:W*.800, ay:L.waterY+6*cs,                /* 坐在岸沿上，两条腿垂进水里 */
-    handX:W*.775, handY:L.waterY-46*cs,
-    tipX:W*.500, tipY:L.waterY-235*cs-kick
+    /* 人挪到右岸远处的土坡上：坐得比水面高，脚垂到坡沿外。
+       x 再往右会贴边、往左会压到鱼出水区，.838 是两边都留量的位置 */
+    ax:W*.836, ay:L.waterY-50*cs,
+    handX:W*.820, handY:L.waterY-87*cs-kick*.5,
+    tipX:W*.556, tipY:L.waterY-181*cs-kick+dip
   };
 }
 
+/* 远坡：老翁坐的这块岸台。左前缘做成一道近乎垂直的崖面，
+   腿垂在崖外、脚下是水，才读得成"坐在坡沿上钓鱼"；
+   坡面一直铺到水线的话，脚落在土上就会变成"站在坡上" */
+function drawFarBank(cs){
+  const ink=P.ink, wy=L.waterY;
+  const topY=wy-48*cs, edgeX=W*.812;
+  ctx.save();
+  ctx.lineJoin="round";
+  ctx.beginPath();
+  ctx.moveTo(edgeX,wy+3*cs);
+  ctx.lineTo(edgeX+7*cs,topY+9*cs);
+  ctx.quadraticCurveTo(edgeX+34*cs,topY-1*cs,W+8,topY-9*cs);
+  ctx.lineTo(W+8,wy+3*cs);
+  ctx.closePath();
+  const bg=ctx.createLinearGradient(0,topY-9*cs,0,wy+3*cs);
+  bg.addColorStop(0,"#D6C095"); bg.addColorStop(.45,"#BE9F72"); bg.addColorStop(1,"#8F744E");
+  ctx.fillStyle=bg; ctx.fill();
+  ctx.lineWidth=2.2*cs; ctx.strokeStyle=ink; ctx.stroke();
+  /* 崖面压暗一档，腿在前、崖在后才分得开 */
+  ctx.beginPath();
+  ctx.moveTo(edgeX,wy+3*cs);
+  ctx.lineTo(edgeX+7*cs,topY+9*cs);
+  ctx.lineTo(edgeX+22*cs,topY+7*cs);
+  ctx.lineTo(edgeX+14*cs,wy+3*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(96,74,46,.30)"; ctx.fill();
+  /* 土台后面那片草坡：往远处升上去，这块土才不是孤零零一个土堆 */
+  ctx.beginPath();
+  ctx.moveTo(edgeX+18*cs,topY+6*cs);
+  ctx.quadraticCurveTo(W*.885,topY-30*cs,W+8,topY-46*cs);
+  ctx.lineTo(W+8,topY-4*cs);
+  ctx.closePath();
+  const sg=ctx.createLinearGradient(0,topY-46*cs,0,topY+6*cs);
+  sg.addColorStop(0,"#9FB273"); sg.addColorStop(.55,"#87A05F"); sg.addColorStop(1,"#6E8A4A");
+  ctx.fillStyle=sg; ctx.fill();
+  ctx.lineWidth=1.8*cs; ctx.strokeStyle=ink; ctx.stroke();
+  /* 台面草皮 */
+  ctx.beginPath();
+  ctx.moveTo(edgeX+5*cs,topY+8*cs);
+  ctx.quadraticCurveTo(edgeX+34*cs,topY-1*cs,W+8,topY-9*cs);
+  ctx.lineWidth=5*cs; ctx.strokeStyle="#6E8A4A"; ctx.stroke();
+  ctx.lineWidth=1.8*cs; ctx.strokeStyle=ink; ctx.stroke();
+  /* 几撮草，别铺满，远景只要一点暗示 */
+  ctx.lineCap="round"; ctx.strokeStyle="rgba(74,96,48,.85)"; ctx.lineWidth=1.8*cs;
+  for(const t of [0,.26,.52,.78]){
+    const gx=W*(.820+t*.19), gy=topY-2*cs-t*4*cs;
+    ctx.beginPath(); ctx.moveTo(gx,gy); ctx.lineTo(gx-2*cs,gy-8*cs); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(gx,gy); ctx.lineTo(gx+3*cs,gy-7*cs); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawAngler(){
-  /* 人是岸边远景，比猫小一圈才不像巨人；0.72 是试出来的比例 */
-  const g=rodGeom(), cs=g.cs*.72, ax=g.ax, ay=g.ay, ink=P.ink;
+  /* 远的坡上的人：比猫明显小一圈，才读成"远处"；0.50 是配这块坡试出来的比例 */
+  const g=rodGeom(), cs=g.cs*.50, ax=g.ax, ay=g.ay, ink=P.ink;
   ctx.save();
   ctx.lineJoin="round"; ctx.lineCap="round";
 
+  drawFarBank(cs);
+
   /* 影子 */
   ctx.save(); ctx.globalAlpha=.15; ctx.fillStyle="#0C2E33";
-  ellipse(ctx,ax+6*cs,ay+3*cs,42*cs,7*cs); ctx.fill(); ctx.restore();
+  ellipse(ctx,ax+3*cs,ay+7*cs,21*cs,5*cs); ctx.fill(); ctx.restore();
 
-  /* 腿：侧面看是"髋→膝→脚"一条折线，膝微屈、小腿垂进水里。
-     远腿先画、颜色压深，近腿压在上面，才不会看成两根平行木棍 */
-  for(const lg of [{dx:9*cs,dy:-4*cs,c:"#57462C"},{dx:0,dy:0,c:"#6B5738"}]){
+  /* 腿：坐姿的关键是这条折线——大腿从髋往前伸出去，小腿再从膝垂下来。
+     之前腿是一根直筒从髋垂到坡面，整个人就站起来了 */
+  for(const lg of [{dx:7*cs,dy:-3*cs,c:"#57462C"},{dx:-1*cs,dy:0,c:"#6B5738"}]){
     const hx0=ax+lg.dx, hy0=ay+lg.dy;
-    const kx=hx0-10*cs, ky=hy0-2*cs;
-    const fx=hx0-13*cs, fy=hy0+56*cs;
-    ctx.beginPath(); ctx.moveTo(hx0,hy0);
-    ctx.quadraticCurveTo(kx,ky,fx,fy);
-    ctx.lineWidth=9.4*cs; ctx.strokeStyle=ink; ctx.stroke();
-    ctx.lineWidth=6.2*cs; ctx.strokeStyle=lg.c; ctx.stroke();
-    /* 脚掌：朝前一点，踩在水里 */
-    ctx.beginPath(); ellipse(ctx,fx-2*cs,fy+2*cs,7.2*cs,4.6*cs,.08);
+    const kx=hx0-25*cs, ky=hy0+3*cs;
+    const fx=kx-3*cs, fy=ky+60*cs;
+    ctx.beginPath(); ctx.moveTo(hx0,hy0); ctx.lineTo(kx,ky);
+    ctx.lineWidth=9.6*cs; ctx.strokeStyle=ink; ctx.stroke();
+    ctx.lineWidth=6.4*cs; ctx.strokeStyle=lg.c; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(kx,ky); ctx.lineTo(fx,fy);
+    ctx.lineWidth=8.6*cs; ctx.strokeStyle=ink; ctx.stroke();
+    ctx.lineWidth=5.6*cs; ctx.strokeStyle=lg.c; ctx.stroke();
+    /* 脚掌：朝前一点，搭在坡沿外 */
+    ctx.beginPath(); ellipse(ctx,fx-3*cs,fy+2*cs,7.2*cs,4.4*cs,-.12);
     ctx.fillStyle="#EBC69C"; ctx.fill();
     ctx.lineWidth=2*cs; ctx.strokeStyle=ink; ctx.stroke();
   }
 
   /* 髋：压在腿根上，把接缝盖住，坐姿才落得住 */
-  ctx.beginPath(); ellipse(ctx,ax-2*cs,ay-6*cs,24*cs,13*cs,-.05);
+  ctx.beginPath(); ellipse(ctx,ax-2*cs,ay-4*cs,22*cs,13*cs,-.05);
   ctx.fillStyle="#6B5738"; ctx.fill();
   ctx.lineWidth=2.4*cs; ctx.strokeStyle=ink; ctx.stroke();
 
   /* 蓑衣上身 */
   ctx.beginPath();
-  ctx.moveTo(ax-27*cs,ay-12*cs);
-  ctx.quadraticCurveTo(ax-36*cs,ay-76*cs,ax-19*cs,ay-96*cs);
+  ctx.moveTo(ax-18*cs,ay+3*cs);
+  ctx.quadraticCurveTo(ax-34*cs,ay-76*cs,ax-19*cs,ay-96*cs);
   ctx.lineTo(ax+15*cs,ay-96*cs);
-  ctx.quadraticCurveTo(ax+29*cs,ay-70*cs,ax+23*cs,ay-12*cs);
+  ctx.quadraticCurveTo(ax+29*cs,ay-70*cs,ax+22*cs,ay+3*cs);
   ctx.closePath();
   ctx.fillStyle="#9A7C4E"; ctx.fill();
   ctx.lineWidth=2.6*cs; ctx.strokeStyle=ink; ctx.stroke();
@@ -2330,7 +2398,7 @@ function drawAngler(){
   ctx.strokeStyle="rgba(88,70,40,.45)"; ctx.lineWidth=1.5*cs;
   for(let i=-3;i<=3;i++){
     const x0=ax+i*8.4*cs;
-    ctx.beginPath(); ctx.moveTo(x0,ay-96*cs); ctx.lineTo(x0+5*cs,ay-22*cs); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x0,ay-96*cs); ctx.lineTo(x0+5*cs,ay-2*cs); ctx.stroke();
   }
   ctx.restore();
 
@@ -2417,26 +2485,48 @@ function drawRodLine(target){
     return;
   }
   if(!jumping.length){
-    /* 有鱼在试钩：漂沉下去一截 */
-    let sink=0;
-    if(Game.fish) for(const f of Game.fish){ if(f.state==="swim"&&f.fakeT>0) sink=6*cs; }
-    const bx=tx+13*cs, by=L.waterY-2*cs+sink+Math.sin(Game.t*2.3)*1.6*cs;
+    /* 钩沉在水里，不是浮在水面：线从竿尖落到水面，再穿进水下一截，
+       末端一只弯钩挂着红饵。鱼来试钩时钩会抖、水面起小圈，
+       这就是"咬钩"的前戏——没这一段，鱼会像凭空从水里蹦出来 */
+    let sink=0, nib=false;
+    if(Game.fish) for(const f of Game.fish){ if(f.state==="swim"&&f.fakeT>0){ sink=5*cs; nib=true; } }
+    const bx=g.tipX+11*cs, by=L.waterY-1*cs;
+    const wob=Math.sin(Game.t*3.1)*1.2*cs+(nib?Math.sin(Game.t*26)*2.4*cs:0);
+    const hx2=bx+wob, hookY=L.waterY+(46+nib*5)*cs+sink;
+    /* 水面以上：一根细线 */
     ctx.beginPath();
     ctx.moveTo(tx,ty);
-    ctx.quadraticCurveTo((tx+bx)/2-4*cs,(ty+by)/2+10*cs,bx,by);
+    ctx.quadraticCurveTo((tx+bx)/2-4*cs,(ty+by)/2+8*cs,bx,by);
     ctx.lineWidth=1.5*cs; ctx.strokeStyle="rgba(46,38,28,.55)"; ctx.stroke();
-    /* 漂：上白下红 */
-    ctx.beginPath(); ellipse(ctx,bx,by-3*cs,2.6*cs,4.4*cs); ctx.fillStyle="#F6F1E4"; ctx.fill();
-    ctx.lineWidth=1.1*cs; ctx.strokeStyle="rgba(46,38,28,.55)"; ctx.stroke();
-    ctx.beginPath(); ellipse(ctx,bx,by+1*cs,2.6*cs,2.6*cs); ctx.fillStyle="#D9503F"; ctx.fill();
-    ctx.beginPath(); ellipse(ctx,bx,L.waterY+1*cs,7*cs,2.2*cs);
-    ctx.lineWidth=1*cs; ctx.strokeStyle="rgba(232,251,246,.45)"; ctx.stroke();
+    /* 入水点的小圈：线穿破水面留下的痕，咬钩时圈会变大 */
+    const rp=nib?.55:0;
+    for(let i=0;i<2;i++){
+      ctx.beginPath();
+      ellipse(ctx,bx,by+1*cs,(9+i*6+rp*7)*cs,(2.6+i*1.6+rp*2)*cs);
+      ctx.lineWidth=1*cs; ctx.strokeStyle="rgba(232,251,246,"+(0.42-i*.14).toFixed(2)+")"; ctx.stroke();
+    }
+    /* 水面以下：青白色的线，才像隔着水看见的 */
+    ctx.beginPath();
+    ctx.moveTo(bx,by);
+    ctx.quadraticCurveTo(bx+2*cs,(by+hookY)/2,hx2,hookY);
+    ctx.lineWidth=1.15*cs; ctx.strokeStyle="rgba(226,250,245,.34)"; ctx.stroke();
+    /* 弯钩：水里得看得出这是个钩，小丁点就只能当脏点 */
+    ctx.beginPath();
+    ctx.moveTo(hx2,hookY);
+    ctx.quadraticCurveTo(hx2+9*cs,hookY+8*cs,hx2-2*cs,hookY+15*cs);
+    ctx.lineWidth=2.8*cs; ctx.strokeStyle="rgba(244,252,247,.78)"; ctx.stroke();
+    /* 钩尖上那团红饵：水下一抹红，鱼咬的就是它 */
+    ctx.beginPath(); ellipse(ctx,hx2+4*cs,hookY+10*cs,4.4*cs,3.4*cs,-.35);
+    ctx.fillStyle="rgba(219,94,68,.92)"; ctx.fill();
+    ctx.lineWidth=1.2*cs; ctx.strokeStyle="rgba(120,42,28,.5)"; ctx.stroke();
     ctx.restore();
     return;
   }
   for(const f of jumping){
-    const dir=f.dir||1;
-    const hx=f.x+dir*f.r*.92, hy=f.y;
+    const dir=f.dir||1, ang=f.rot||0;
+    /* 嘴的位置要跟着鱼的旋转走：鱼在空中是翻着身子的，
+       按固定偏移算，线就会从鱼背上斜穿过去 */
+    const hx=f.x+dir*f.r*.92*Math.cos(ang), hy=f.y+dir*f.r*.92*Math.sin(ang);
     const lift=clamp(1-(f.jt-f.riseT)/Math.max(.05,f.airT-f.riseT),0,1);
     ctx.beginPath();
     ctx.moveTo(tx,ty);
@@ -2734,19 +2824,24 @@ function updateSwim(f,d){
 
 function startJump(f){
   f.state="jump"; f.jt=0; f.tugT=0;
-  ROD.kickAt=Game.t;                          /* 中鱼：竿尖被扯得弹一下 */
+  /* 咬钩 → 提竿，两拍：钩先被拽下去（dip+bite），0.09 秒后老翁挑竿（kick+reel）。
+     鱼是这一挑给提上来的，不是自己弹起来的 */
+  ROD.dipAt=Game.t;
+  ROD.kickAt=Game.t+.09;
+  Sfx.bite(); Sfx.reel();
   f.x0=f.x; f.y0=f.y;
   const duo=f.lane!=null;
   if(duo) f.x=W*f.lane+rand(-.015,.015)*W;
-  else if(f.x<W*.50) f.x=rand(W*.52,W*.66);
+  else if(f.x<W*.50) f.x=rand(W*.55,W*.64);
   /* 出水点往右别越过钓鱼老头：鱼压在他身上会把人埋掉 */
-  if(f.x>W*.735) f.x=W*.735;
+  if(f.x>W*.720) f.x=W*.720;
   f.dx=duo?rand(-22,24)*L.cs:rand(-34,58)*L.cs;
-  if(f.x+f.dx>W*.745) f.dx=-Math.abs(f.dx);
+  if(f.x+f.dx>W*.725) f.dx=-Math.abs(f.dx);
   if(f.x+f.dx<W*.46) f.dx=Math.abs(f.dx);
   f.airT=Game.airT*rand(.95,1.06);
   if(f.lane!=null) f.airT=Math.max(f.airT,.64);   /* 双鱼：留够 0.64 秒反应窗 */
-  f.riseT=f.airT*.13;
+  /* 拉出水面的那一段给足 0.18 倍：太快就像鱼自己蹦上来的 */
+  f.riseT=f.airT*.18;
   f.splashed=false; f.gold=false;
   f.locked=chance(Game.lockP);
   f.feint=false; f.pawT=0;
@@ -2914,6 +3009,9 @@ function updateCatPatrol(d){
 function startPounce(f){
   if(Game.mode!=="play"||!f) return null;
   const cs=L.cs, feetY=L.catFeetY, home=catXNow();
+  /* 扑出去那一下给它一声：短促的"姆噜"，和咬钩的嗒、提竿的嗖分开，
+     三个声音各管一个动作，玩家闭着眼也知道现在是谁在动 */
+  CatVoice.play("mrrp",0.62);
   const from=pounceLive()?{x:Game.pounce.x,y:Game.pounce.y}:{x:home,y:feetY};
   /* 站到"嘴刚好碰到鱼"的位置：头像前探一点，鱼就在脸前方，不会糊在胸口。
      猫在哪一侧就从哪一侧扑过去，不会从鱼身上穿过去再回头 */
