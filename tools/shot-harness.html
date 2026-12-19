@@ -272,6 +272,7 @@ try{
         }
         if (sc === "map") save.maxLevel = 7;
         if (sc === "shop") { save.bones = 260; }
+        if (sc === "shop" && q.get("stab")) { try{ SHOP.tab = +q.get("stab"); if(q.get("vid")) VOICE_ST.id = q.get("vid"); }catch(e){} }
         /* boot 里的资料引导可能比本脚本晚一步弹出，收尾时强制回目标界面 */
         if (sc === "rank") setTimeout(function(){ try{ Scene = "rank"; profileFrom = "home"; }catch(e){} }, 450);
         Game.timeScale = 0;

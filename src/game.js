@@ -360,13 +360,15 @@ const Sfx={
   yawnSfx(){ this.tone({f:320,f2:140,dur:.5,type:"sine",vol:.13}); },
   star(i){ const f=[659,784,988][clamp(i,0,2)]; this.tone({f,dur:.2,type:"triangle",vol:.2}); this.tone({f:f*1.5,dur:.14,type:"sine",vol:.1,delay:.05}); },
 };
-/* ---------- 猫叫（拟人化语音，走 InnerAudioContext） ----------
-   猫不是只会"喵"，它有人设：抢到鱼先"哈"你一声，被你连抓几条会不耐烦地"嗯——"，
-   你连击起来它急得连叫两声（内个内个）。三段音频各自独立实例，节流后叠不出噪音。 */
+/* ---------- 猫叫（真实猫声，走 InnerAudioContext） ----------
+   9 段全部是真实家猫的叫声与情绪：短喵、打招呼的 mrrp、得意的两声喵呜、
+   不耐烦的低吟、炸毛哈气、认输的呼噜、拖长音的嗷呜、哈欠、舔爪的啧。
+   每段独立实例，play() 里带节流，多条鱼同时被抓也不会叠成噪音。
+   玩家可以在「货架 → 猫音效」里逐段试听、逐段关掉（save.voiceOff）。 */
 const CatVoice={
   pool:{},on:true,warm:false,lastAt:{},
-  gap:{meow:850,ha:1100,huh:1500,yawn:2400,lick:1400},
-  names:["meow","ha","huh","yawn","lick"],
+  gap:{meow:850,ha:1100,huh:1500,yawn:2400,lick:1400,mrrp:900,purr:2600,hiss:1800,yowl:2200},
+  names:["meow","ha","huh","yawn","lick","mrrp","purr","hiss","yowl"],
   warmup(){
     if(this.warm||!WX||!WX.createInnerAudioContext) return;
     this.warm=true;
@@ -381,14 +383,16 @@ const CatVoice={
   },
   setMuted(m){ this.on=!m; if(m) this.stopAll(); },
   stopAll(){ for(const k in this.pool){ try{ this.pool[k].stop(); }catch(e){} } },
-  /* p：触发概率，避免每条鱼都叫；间隔不够直接丢弃 */
-  play(name,p){
-    if(!this.on) return;
+  /* p：触发概率，避免每条鱼都叫；间隔不够直接丢弃。
+     force=true 给"音效柜试听"用，绕过节流和单独开关 */
+  play(name,p,force){
+    if(!this.on&&!force) return;   /* 音效柜试听不受全局静音影响，否则点了没反应 */
+    if(!force&&save&&save.voiceOff&&save.voiceOff[name]) return;
     if(!this.warm) this.warmup();
     const a=this.pool[name];
     if(!a) return;
     const now=Date.now();
-    if(now-(this.lastAt[name]||0)<(this.gap[name]||1000)) return;
+    if(!force&&now-(this.lastAt[name]||0)<(this.gap[name]||1000)) return;
     if(p!=null&&p<1&&Math.random()>p) return;
     this.lastAt[name]=now;
     try{ a.stop(); }catch(e){}
@@ -3076,7 +3080,7 @@ function catchFish(f,crit){
   if(Game.combo>(save.bestCombo||0)) save.bestCombo=Game.combo;
   /* 连击里程碑当场给骨头：让"再抢一条"立刻有回报，而不是等到结算才知道 */
   const mile={5:5,10:8,15:12,20:20,30:30}[Game.combo]||0;
-  if(mile>0){ save.bones+=mile; toast("连击 ×"+Game.combo+" · 鱼骨 +"+mile); Sfx.coin(); CatVoice.play("meow",1); }
+  if(mile>0){ save.bones+=mile; toast("连击 ×"+Game.combo+" · 鱼骨 +"+mile); Sfx.coin(); CatVoice.play(Game.combo>=10?"hiss":"meow",1); }
   Game.shake=Math.min(Game.shake+(crit?.55:.10),.7);
   /* 猫先冲过去，爪子碰到鱼的瞬间才出火花和音效，动作和反馈才对得上 */
   const pn=startPounce(f);
@@ -3201,6 +3205,7 @@ function startLevel(lv){
   Scene="play";
   persist();
   Portal.start();
+  CatVoice.play("mrrp",0.9);          /* 开局：它仰头跟你打个招呼，像在说"又来抢啊" */
   /* 新机制说明已放进开局横幅，不再额外弹 toast 叠字 */
 }
 
@@ -3252,6 +3257,7 @@ function finishPerform(){
   rankSubmit();
   Native.gcSubmit(save.catches||0);
   Sfx.step();
+  CatVoice.play("purr",1);            /* 通关了：它认输，呼噜着蹭你 */
 }
 
 function endMatch(reason){
@@ -3260,7 +3266,7 @@ function endMatch(reason){
   Scene="over";
   Native.gcSubmit(save.catches||0);
   Sfx.fail(); setMood("smug",2);
-  CatVoice.play("ha",1);               /* 猫赢了，嘲笑你一句 */
+  CatVoice.play("yowl",1);             /* 你没抢够：它拖长音抗议，比单纯嘲笑更有戏 */
   Portal.stop(); Portal.midgame();
 }
 
@@ -3271,7 +3277,7 @@ function defaultSave(){
     avatar:"", avatarPath:"", nickSet:0,
     stars:{}, chapterGift:{}, maxLevel:1, level:1, muted:false, places:0, tut:0,
     owned:{cat:["orange"],fish:["fish"],act:[]},
-    times:{}, crownWeek:0,
+    times:{}, crownWeek:0, voiceOff:{},
     plays:0, wins:0, catches:0, bestCombo:0, totalHits:0 };
 }
 function loadSave(){
@@ -3286,6 +3292,7 @@ function loadSave(){
   if(!save.owned.fish) save.owned.fish=["fish"];
   if(!save.owned.act) save.owned.act=[];
   if(!save.times) save.times={};
+  if(!save.voiceOff) save.voiceOff={};
   if(!save.crownWeek) save.crownWeek=0;
   if(!save.avatar) save.avatar="";
   if(!save.avatarPath) save.avatarPath="";
@@ -4588,26 +4595,29 @@ function drawShop(){
   }
   ctx.restore();
   drawBrandTop();
-  sticker("猫咪小动作",W*.5,86,Math.min(W*.105,36),P.orange);
+  sticker(SHOP.tab===0?"猫咪小动作":"猫咪的声音",W*.5,86,Math.min(W*.105,36),P.orange);
 
   const list=shopList();
-  const rowH=list.length>5?52:64, headH=92+152, footH=70;
+  const rowH=list.length>5?52:64, footH=70;
+  /* 动作页：试演台 146 + 动作行；音效页：说明条 + 3×3 声音格子 */
+  const headH=(SHOP.tab===0)?(92+152):410;
+  const bodyH=(SHOP.tab===0)?(list.length*rowH):0;
   const w=Math.min(W-24,430);
-  const h=Math.min(headH+list.length*rowH+footH,H-176);
+  const h=Math.min(headH+bodyH+footH,H-176);
   const x=(W-w)/2, y=Math.max(112,(H-h)/2);
   uiCard(x,y,w,h);
 
   ctx.save();
   ctx.textAlign="left"; ctx.textBaseline="middle";
   ctx.fillStyle=P.ink; ctx.font="900 19px "+FONT;
-  ctx.fillText("货架 · "+list.length+" 件",x+18,y+30);
+  ctx.fillText(SHOP.tab===0?("货架 · "+list.length+" 件"):"声音柜 · "+VOICES.length+" 段",x+18,y+30);
   ctx.textAlign="right"; ctx.font="900 13px "+FONT; ctx.fillStyle="#C97B2E";
   ctx.fillText("鱼骨 "+save.bones,x+w-18,y+30);
   ctx.restore();
 
-  const tabs=["猫动作"];
+  const tabs=["猫动作","猫音效"];
   const tw=Math.min(104,w-36);
-  for(let i=0;i<1;i++){
+  for(let i=0;i<tabs.length;i++){
     const tx=x+18+i*(tw+8), ty=y+50;
     ctx.save();
     ctx.beginPath(); rr(ctx,tx,ty,tw,32,16);
@@ -4620,14 +4630,16 @@ function drawShop(){
     HITS.push({x:tx,y:ty,w:tw,h:32,fn:(function(i){ return function(){ SHOP.tab=i; Sfx.step(); }; })(i)});
   }
 
+  if(SHOP.tab===1){ drawVoicePanel(x+18,y+90,w-36); }
+
   /* 试演台：150 高才装得下一只看得清动作的猫 */
-  drawActStage(x+18,y+90,w-36,146);
+  if(SHOP.tab===0){ drawActStage(x+18,y+90,w-36,146); }
 
   const lx=x+18, lw=w-36;
   const bw2=84, bx2=lx+lw-bw2-8;
   const textW=bx2-(lx+74)-10;
   const ly=y+headH;
-  for(let i=0;i<list.length;i++){
+  for(let i=0;(SHOP.tab===0)&&i<list.length;i++){
     const it=list[i], ry=ly+i*rowH;
     const owned=isOwned(it.id), using=isUsing(it.id);
     ctx.save();
@@ -4638,10 +4650,9 @@ function drawShop(){
     ctx.restore();
     /* 点整行就在试演台里演这个动作（按钮区后压，点按钮不会误触） */
     HITS.push({x:lx,y:ry,w:lw-96,h:rowH-10,fn:(function(id){ return function(){
-      /* 从动作的 42% 处开演：k=0 是"正在塌下去"，和站着没区别，
-         玩家点完第一眼什么都看不到，就会觉得"动作没表现" */
+      /* 试演台只演动作，不出声：猫叫挪到「猫音效」页单独试听 */
       SHOPDEMO.id=id; SHOPDEMO.start=Game.t-(HOME_ACT_DUR[id]||1.6)*.42;
-      Sfx.step(); try{ playActVoice(id); }catch(e){}
+      Sfx.step();
     }; })(it.id)});
 
     const px=lx+40, py=ry+(rowH-10)/2;
@@ -4670,6 +4681,81 @@ function drawShop(){
 function actName(id){
   for(let i=0;i<ACTIONS.length;i++) if(ACTIONS[i].id===id) return ACTIONS[i].name;
   return "待机";
+}
+
+/* ---------- 猫的声音：一段一个场景，能在声音柜里试听、单独关掉 ---------- */
+const VOICES=[
+  {id:"meow",name:"喵",tag:"抢到鱼",scene:"抢到鱼、连击给奖励时轻轻叫一声"},
+  {id:"mrrp",name:"咕噜喵",tag:"开局",scene:"开局进关，它先仰头跟你打个招呼，像在说“又来抢啊”"},
+  {id:"ha",name:"喵呜",tag:"被抢",scene:"它把你的鱼抢走时，得意地短叫两声"},
+  {id:"huh",name:"嗯——",tag:"连抢",scene:"你连着抢它的鱼，它开始不耐烦"},
+  {id:"hiss",name:"哈气",tag:"炸毛",scene:"连击冲到 10 以上，它炸毛警告你别太过分"},
+  {id:"purr",name:"呼噜",tag:"通关",scene:"通关结算，它认输，呼噜着蹭你"},
+  {id:"yowl",name:"嗷呜",tag:"失败",scene:"时间到没抢够，它拖长音冲你抗议"},
+  {id:"yawn",name:"哈欠",tag:"点猫",scene:"首页点猫、它演打哈欠时的那一口气"},
+  {id:"lick",name:"啧",tag:"点猫",scene:"首页点猫、它演舔爪时的啧、啧两声"}
+];
+const VOICE_ST={id:"meow",t:0};
+
+/* 声音柜：上面一条"当前这段是什么、用在哪"，下面 3×3 的声音格子 */
+function drawVoicePanel(x,y,w){
+  const cellW=(w-16)/3, cellH=76, rowGap=8;
+  const cur=voiceById(VOICE_ST.id)||VOICES[0];
+  /* 说明条 */
+  ctx.save();
+  ctx.beginPath(); rr(ctx,x,y,w,56,14);
+  ctx.fillStyle="rgba(36,28,24,.05)"; ctx.fill();
+  ctx.lineWidth=1.8; ctx.strokeStyle="rgba(36,28,24,.16)"; ctx.stroke();
+  ctx.textAlign="left"; ctx.textBaseline="middle";
+  ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText(cur.name,x+14,y+18);
+  ctx.font="600 11.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.58)";
+  ctx.fillText(fitText(cur.scene,w-98,"600 11.5px "+FONT),x+14,y+39);
+  ctx.restore();
+  /* 开关：管的就是上面这段 */
+  const on=!(save.voiceOff&&save.voiceOff[cur.id]);
+  uiBtn(on?"开着":"已关",x+w-72,y+13,60,30,function(){
+    save.voiceOff=save.voiceOff||{};
+    if(on) save.voiceOff[cur.id]=1; else delete save.voiceOff[cur.id];
+    persist(); Sfx.step();
+    if(!on) CatVoice.play(cur.id,1,true);
+  },on);
+
+  /* 3×3 格子 */
+  for(let i=0;i<VOICES.length;i++){
+    const v=VOICES[i], col=i%3, row=(i/3)|0;
+    const cx0=x+col*(cellW+8), cy0=y+64+row*(cellH+rowGap);
+    const sel=VOICE_ST.id===v.id, off=(save.voiceOff&&save.voiceOff[v.id]);
+    ctx.save();
+    ctx.beginPath(); rr(ctx,cx0,cy0,cellW,cellH,12);
+    ctx.fillStyle= sel?"rgba(242,193,78,.30)":"rgba(36,28,24,.05)";
+    ctx.fill();
+    ctx.lineWidth=sel?2.4:1.6;
+    ctx.strokeStyle=sel?"rgba(36,28,24,.55)":"rgba(36,28,24,.14)";
+    ctx.stroke();
+    ctx.textAlign="left"; ctx.textBaseline="middle";
+    ctx.font="900 13.5px "+FONT; ctx.fillStyle=off?"rgba(36,28,24,.32)":P.ink;
+    ctx.fillText(v.name,cx0+10,cy0+24);
+    /* 格子里只放两三个字的场景标签，完整说明看上面那条 */
+    ctx.font="900 10.5px "+FONT; ctx.fillStyle=off?"rgba(36,28,24,.2)":"#C97B2E";
+    ctx.fillText(v.tag,cx0+10,cy0+44);
+    /* 小喇叭 / 静音 */
+    ctx.font="900 12px "+FONT; ctx.textAlign="right";
+    ctx.fillStyle=off?"rgba(36,28,24,.28)":"#C97B2E";
+    ctx.fillText(off?"静音":"▶",cx0+cellW-10,cy0+cellH-14);
+    ctx.restore();
+    HITS.push({x:cx0,y:cy0,w:cellW,h:cellH,fn:(function(id){ return function(){
+      VOICE_ST.id=id; Sfx.step();
+      save.voiceOff=save.voiceOff||{};
+      if(save.voiceOff[id]) delete save.voiceOff[id];   /* 点一下顺带把它打开 */
+      persist();
+      CatVoice.play(id,1,true);
+    }; })(v.id)});
+  }
+}
+function voiceById(id){
+  for(let i=0;i<VOICES.length;i++) if(VOICES[i].id===id) return VOICES[i];
+  return null;
 }
 /* 试演台的播放头：按选中的动作循环播，播完停一拍再来 */
 function shopDemoState(){
@@ -4746,7 +4832,6 @@ function drawActStage(x,y,w,h){
     const nx=ids[(ids.indexOf(cur)+1)%ids.length];
     SHOPDEMO.id=nx; SHOPDEMO.start=Game.t-(HOME_ACT_DUR[nx]||1.6)*.42;
     Sfx.step();
-    try{ playActVoice(nx); }catch(e){}
   }});
 }
 
