@@ -3708,7 +3708,10 @@ function drawHome(dt){
   if(onHome){
     const csf=catScale(), cyp=catGround(), cxp=catXNow();
     HITS.push({x:Math.max(4,cxp-104*csf),y:cyp-158*csf,w:208*csf,h:160*csf,fn:function(){
-      if(Home.act) return;                        /* 正演着就别打断 */
+      /* 演到一半再点：直接切下一个，别吞掉——吞了就像"点了没反应"。
+         只挡开演 0.18 秒内的重复触发，防手抖连点把动作抖没 */
+      if(Home.act&&Home.act.t<0.18) return;
+      Home.act=null; Home.fly=null; Game.poseHold=null;
       startHomeAct(nextHomeAct());
       Sfx.step();
     }});
