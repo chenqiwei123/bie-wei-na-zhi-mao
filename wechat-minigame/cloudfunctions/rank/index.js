@@ -175,7 +175,9 @@ async function handle(event) {
      挂着的建集合请求被硬切，云端直接判 "code exit unexpected"——自己造的崩。 */
   if (op === "ping") return { ok: true, pong: 1, at: Date.now() };
 
-  await ensure();
+  /* 不再在入口无条件 await ensure()：那是一次白花的数据库往返，
+     而微信云函数默认超时只有 3 秒，省一次是一次。
+     集合真不存在时，下面的 withRetry 会兜住并补建。 */
   const { OPENID } = cloud.getWXContext();
 
   /* 文本内容安全：昵称保存前先查一次 */
@@ -231,16 +233,16 @@ async function handle(event) {
         await withRetry(() => db.collection(COL).doc(old._id).update({ data: patch }));
       }
       const merged = won ? cand : old;
-      let rank = 0;
-      try { rank = await rankOf(merged); } catch (e) { rank = 0; }  /* 名次算不出来不影响提交成功 */
+      /* 提交路径同样不再算名次：那要再打 2~3 次串行 count，3 秒预算扛不住，
+         一旦被云端掐掉，这次成绩就白提交了。名次由榜单页自己算。 */
+      const rank = 0;
       listCache.at = 0;
       return { ok: true, rank, star: merged.star || 0, sec: merged.sec || 0, best: merged.score || 0, name: name, nameReset: nameReset };
     }
     const doc = { openid: OPENID, uid, name, star, sec, fish, combo, score, at };
     if (avatar) doc.avatar = avatar;
     await withRetry(() => db.collection(COL).add({ data: doc }));
-    let rank = 0;
-    try { rank = await rankOf({ star, sec, score }); } catch (e) { rank = 0; }
+    const rank = 0;
     listCache.at = 0;
     return { ok: true, rank, star, sec, best: score, name: name, nameReset: nameReset };
   }
@@ -286,7 +288,13 @@ async function handle(event) {
   let rank = 0, mine = null, gap = 0;
   const own = (ownRes.data || [])[0];
   if (own) {
-    try { rank = await rankOf(own); } catch (e) { rank = 0; }
+    /* 名次不再单独 count 一遍。
+       rankOf 要再打 2~3 次数据库（串行），微信云函数默认超时只有 3 秒，
+       这段是最容易把预算吃穿的一步，一旦跑过点云端就直接杀进程（145 code exit unexpected）。
+       榜单里能看到自己就用榜内位置；看不到就先给 0，名次缺一个不影响榜单展示。 */
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].me) { rank = i + 1; break; }
+    }
     mine = { n: own.name || "抓鱼小猫", s: own.score || 0, st: own.star || 0, sec: own.sec || 0, c: own.combo || 0, a: own.avatar || "" };
     /* 差距：取列表里第一个比我强的人（也就是紧邻我上方的那位） */
     if (rank > 1) {

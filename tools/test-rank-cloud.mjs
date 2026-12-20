@@ -18,6 +18,8 @@ let rows = [
 ];
 let failMode = false;
 let openid = "u1";
+let sleepMs = 0;                       /* 模拟一次数据库往返的耗时 */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const gt = (v) => ({ __op: "gt", v, and: (o) => ({ __op: "and", parts: [{ __op: "gt", v }, o] }) });
 const lt = (v) => ({ __op: "lt", v });
@@ -43,6 +45,7 @@ function collection(data) {
     field() { return api; },
     limit(n) { q.lim = n; return api; },
     async get() {
+      if (sleepMs) await sleep(sleepMs);
       if (failMode) throw new Error("DATABASE_COLLECTION_NOT_EXIST");
       let r = data.slice();
       if (q.filter) r = r.filter((x) => hit(x, q.filter));
@@ -50,6 +53,7 @@ function collection(data) {
       return { data: r.slice(0, q.lim) };
     },
     async count() {
+      if (sleepMs) await sleep(sleepMs);
       if (failMode) throw new Error("DATABASE_COLLECTION_NOT_EXIST");
       let r = data.slice();
       if (q.filter) r = r.filter((x) => hit(x, q.filter));
@@ -141,6 +145,14 @@ rec("submit 新玩家", await main({ op: "submit", uid: "u9", name: "丁", star:
 
 /* 6) 进程级兜底监听已注册（防 145 code exit unexpected） */
 rec("崩溃兜底已注册", leaks, (r) => r.includes("unhandledRejection") && r.includes("uncaughtException"));
+
+/* 7) 3 秒预算：每次数据库往返按 80ms 算，list 必须远低于云函数的 3 秒超时 */
+sleepMs = 80;
+const t0 = Date.now();
+const r7 = await main({ op: "list", limit: 47 });
+const cost = Date.now() - t0;
+sleepMs = 0;
+rec("list 耗时", { cost: cost, ok: r7.ok, rows: (r7.list || []).length }, (r) => r.ok === true && r.cost < 1000);
 
 let bad = 0;
 for (const c of cases) {
