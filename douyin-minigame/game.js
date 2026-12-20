@@ -5848,44 +5848,55 @@ function secLocalBad(s){
   return false;
 }
 
-/* 昵称校验：cb(ok, 干净昵称或错误提示) */
-let secBusy=false;
-function secNick(v,cb){
+/* 昵称校验：cb(ok, 干净昵称或错误提示)
+   trusted=true 用于微信授权拿到的昵称：那是微信账号自带的账号名，平台已审过，
+   本游戏只是展示，不再送云端复核，也不能让它被 3 秒云函数超时拖死。
+   其余昵称走"本地词根表先放行 + 云端异步复核，命中才回滚"，
+   云函数再慢再超时也不会卡住改名这条主流程。 */
+function secNick(v,cb,trusted){
   const t=String(v==null?"":v).replace(/[\s\r\n]+/g,"").slice(0,10);
   if(!t){ cb(false,"昵称不能为空"); return; }
   if(secLocalBad(t)){ cb(false,"这个昵称不合适，换一个"); return; }
-  if(!IS_WECHAT||!rankCloud()){ cb(true,t); return; }
-  if(secBusy){ toast("上一个还在检查，稍等一下",1.5); return; }
-  secBusy=true;
-  toast("正在检查昵称…",1.4);
+  cb(true,t);
+  if(trusted) return;
+  if(!IS_WECHAT||!rankCloud()) return;
   cloudCall({ op:"secText", text:t }, function(err,res){
-    secBusy=false;
-    if(err){ cb(true,t); return; }                                  /* 云函数不通：本地已过，放行 */
-    if(res&&res.pass===false&&res.suggest!=="error"){ cb(false,"这个昵称不合适，换一个"); return; }
-    cb(true,t);
+    if(err) return;                       /* 云函数不通就算了，本地已过 */
+    if(res&&res.pass===false&&res.suggest!=="error"){
+      if(save.nick===t){
+        save.nick="抓鱼小猫"+randi(100,999); save.nickSet=0; persist();
+        rankSubmit(true);
+        toast("这个昵称不合适，已换回默认名",2.8);
+      }
+    }
   });
 }
 
-/* 头像校验：cb(ok, 错误提示) */
+/* 头像校验：cb(ok, 错误提示)
+   和昵称同理：先用上，云端异步复核，命中才换回默认头像。
+   绝不把"检查头像"这一步放在用户点授权的位置上，那会撞云函数 3 秒超时。 */
 function secAvatarFile(path,cb){
-  if(!IS_WECHAT||!rankCloud()){ cb(true,""); return; }
+  cb(true,"");
+  if(!IS_WECHAT||!rankCloud()) return;
   let fs=null;
   try{ fs=WX.getFileSystemManager&&WX.getFileSystemManager(); }catch(e){}
-  if(!fs||typeof fs.readFile!=="function"){ cb(true,""); return; }
+  if(!fs||typeof fs.readFile!=="function") return;
   try{
     fs.readFile({ filePath:path, encoding:"base64",
       success:function(r){
         const b64=String((r&&r.data)||"");
-        if(!b64||b64.length>1400000){ cb(true,""); return; }
-        toast("正在检查头像…",1.4);
+        if(!b64||b64.length>1400000) return;
         cloudCall({ op:"secImage", b64:b64, ct:"image/png" }, function(err,res){
-          if(err){ cb(true,""); return; }
-          if(res&&res.pass===false&&res.suggest!=="error"){ cb(false,"这张图不能当头像，换一张"); return; }
-          cb(true,"");
+          if(err) return;
+          if(res&&res.pass===false&&res.suggest!=="error"){
+            save.avatar=""; save.avatarPath=""; persist();
+            rankSubmit(true);
+            toast("这张图不合适，已换回默认头像",3);
+          }
         });
       },
-      fail:function(){ cb(true,""); } });
-  }catch(e){ cb(true,""); }
+      fail:function(){} });
+  }catch(e){}
 }
 
 function rankInit(){
@@ -6835,7 +6846,7 @@ function applyWxProfile(u,silent){
     if(av){ save.avatar=""; save.avatarPath=""; takeWechatAvatar(av); }
     rankSubmit(true); rankFetch(true);
     if(!silent) toast("已用上微信头像和昵称");
-  });
+  },true);   /* true：微信账号自带资料，只过本地词根表，不调云函数 */
 }
 
 /* 进资料面板时悄悄读一次：已经授权过的老玩家不用再点按钮 */
@@ -6858,13 +6869,15 @@ function silentWxProfile(){
   });
 }
 
-/* 微信头像 URL → 本地临时图 → 压缩 → 落盘 → 上云 */
+/* 微信头像 URL → 本地临时图 → 压缩 → 落盘 → 上云
+   网络图要走 downloadFile 域名白名单，白名单没配 thirdwx.qlogo.cn 就会失败；
+   失败时自动退到开放数据域共享画布那条路（不依赖域名，只是慢一点）。 */
 function takeWechatAvatar(url){
   const api=HOST.api;
-  if(!api||typeof api.getImageInfo!=="function"){ toast("头像没取到，点相册自己选一张"); return; }
+  if(!api||typeof api.getImageInfo!=="function"){ grabWechatAvatar(); return; }
   api.getImageInfo({ src:url,
-    success:function(r){ if(r&&r.path) shrinkAvatar(r.path,applyAvatar); else toast("头像没取到，点相册自己选一张"); },
-    fail:function(){ toast("头像没取到，点相册自己选一张"); } });
+    success:function(r){ if(r&&r.path) shrinkAvatar(r.path,applyAvatar); else grabWechatAvatar(); },
+    fail:function(){ grabWechatAvatar(); } });
 }
 
 /* 小游戏主域拿不到真实微信头像（createUserInfoButton 只给匿名数据），
