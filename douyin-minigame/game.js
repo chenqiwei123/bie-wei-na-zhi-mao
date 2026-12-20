@@ -2517,10 +2517,16 @@ function rodGeom(){
    腿垂在崖外、脚下是水，才读得成"坐在坡沿上钓鱼"；
    坡面一直铺到水线的话，脚落在土上就会变成"站在坡上" */
 function drawFarBank(cs){
-  const ink=P.ink, wy=L.waterY;
+  const wy=L.waterY;
   const topY=wy-48*cs, edgeX=W*.812;
+  /* 和左岸同一套语言：暖沙体 + 双层草皮 + 水线白沫 + 成簇的草。
+     远景只做两件事跟近景区分——颜色冷一档、线细一档；黑描边留给 UI 卡片，
+     土台上出现一圈墨线，就跟前面的沙洲不是同一个世界了。 */
+  const edge="rgba(58,44,28,.26)";
   ctx.save();
   ctx.lineJoin="round";
+
+  /* 土台本体 */
   ctx.beginPath();
   ctx.moveTo(edgeX,wy+3*cs);
   ctx.lineTo(edgeX+7*cs,topY+9*cs);
@@ -2528,9 +2534,9 @@ function drawFarBank(cs){
   ctx.lineTo(W+8,wy+3*cs);
   ctx.closePath();
   const bg=ctx.createLinearGradient(0,topY-9*cs,0,wy+3*cs);
-  bg.addColorStop(0,"#D6C095"); bg.addColorStop(.45,"#BE9F72"); bg.addColorStop(1,"#8F744E");
+  bg.addColorStop(0,"#E2CBA0"); bg.addColorStop(.42,"#C9A97C"); bg.addColorStop(1,"#8F744E");
   ctx.fillStyle=bg; ctx.fill();
-  ctx.lineWidth=2.2*cs; ctx.strokeStyle=ink; ctx.stroke();
+
   /* 崖面压暗一档，腿在前、崖在后才分得开 */
   ctx.beginPath();
   ctx.moveTo(edgeX,wy+3*cs);
@@ -2538,30 +2544,135 @@ function drawFarBank(cs){
   ctx.lineTo(edgeX+22*cs,topY+7*cs);
   ctx.lineTo(edgeX+14*cs,wy+3*cs);
   ctx.closePath();
-  ctx.fillStyle="rgba(96,74,46,.30)"; ctx.fill();
-  /* 土台后面那片草坡：往远处升上去，这块土才不是孤零零一个土堆 */
+  ctx.fillStyle="rgba(96,74,46,.26)"; ctx.fill();
+
+  /* 土台后面那片草坡：往远处升，颜色比近岸的草皮冷、灰一档（空气透视），
+     但不脱出同一族绿，左右两块岸才像同一处水塘的两头 */
   ctx.beginPath();
   ctx.moveTo(edgeX+18*cs,topY+6*cs);
   ctx.quadraticCurveTo(W*.885,topY-30*cs,W+8,topY-46*cs);
   ctx.lineTo(W+8,topY-4*cs);
   ctx.closePath();
   const sg=ctx.createLinearGradient(0,topY-46*cs,0,topY+6*cs);
-  sg.addColorStop(0,"#9FB273"); sg.addColorStop(.55,"#87A05F"); sg.addColorStop(1,"#6E8A4A");
+  sg.addColorStop(0,"#A8B985"); sg.addColorStop(.55,"#93A972"); sg.addColorStop(1,"#7C9460");
   ctx.fillStyle=sg; ctx.fill();
-  ctx.lineWidth=1.8*cs; ctx.strokeStyle=ink; ctx.stroke();
-  /* 台面草皮 */
+
+  /* 台面草皮：和左岸一样双色（亮顶 + 压暗的下沿），只是薄一点 */
   ctx.beginPath();
-  ctx.moveTo(edgeX+5*cs,topY+8*cs);
+  ctx.moveTo(edgeX+4*cs,topY+9.5*cs);
+  ctx.quadraticCurveTo(edgeX+34*cs,topY+0.5*cs,W+8,topY-8.5*cs);
+  ctx.lineTo(W+8,topY-1.5*cs);
+  ctx.quadraticCurveTo(edgeX+34*cs,topY+7*cs,edgeX+5*cs,topY+16*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(150,174,114,.96)"; ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(edgeX+5*cs,topY+12.5*cs);
+  ctx.quadraticCurveTo(edgeX+34*cs,topY+4*cs,W+8,topY-5*cs);
+  ctx.lineTo(W+8,topY-1.5*cs);
+  ctx.quadraticCurveTo(edgeX+34*cs,topY+7*cs,edgeX+5*cs,topY+16*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(108,133,80,.60)"; ctx.fill();
+
+  /* 水线白沫：坡沿也是水边，没这一线土台就像立在玻璃上 */
+  ctx.beginPath();
+  ctx.moveTo(edgeX-1*cs,wy+3*cs);
+  ctx.lineTo(edgeX+6*cs,topY+9*cs);
+  ctx.lineWidth=2.2*cs; ctx.strokeStyle="rgba(244,254,249,.44)"; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(edgeX-1*cs,wy+4.4*cs);
+  ctx.quadraticCurveTo(edgeX+20*cs,wy+5.6*cs,W+8,wy+4*cs);
+  ctx.lineWidth=1.4*cs; ctx.strokeStyle="rgba(236,252,246,.26)"; ctx.stroke();
+
+  /* 极细的暗边：只用来和背后的草坡/天空分开，不能读成描边 */
+  ctx.beginPath();
+  ctx.moveTo(edgeX,wy+3*cs);
+  ctx.lineTo(edgeX+7*cs,topY+9*cs);
   ctx.quadraticCurveTo(edgeX+34*cs,topY-1*cs,W+8,topY-9*cs);
-  ctx.lineWidth=5*cs; ctx.strokeStyle="#6E8A4A"; ctx.stroke();
-  ctx.lineWidth=1.8*cs; ctx.strokeStyle=ink; ctx.stroke();
-  /* 几撮草，别铺满，远景只要一点暗示 */
-  ctx.lineCap="round"; ctx.strokeStyle="rgba(74,96,48,.85)"; ctx.lineWidth=1.8*cs;
-  for(const t of [0,.26,.52,.78]){
-    const gx=W*(.820+t*.19), gy=topY-2*cs-t*4*cs;
-    ctx.beginPath(); ctx.moveTo(gx,gy); ctx.lineTo(gx-2*cs,gy-8*cs); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(gx,gy); ctx.lineTo(gx+3*cs,gy-7*cs); ctx.stroke();
-  }
+  ctx.lineWidth=1.3*cs; ctx.strokeStyle=edge; ctx.stroke();
+
+  /* 草：和左岸同一把"三五根弧线成簇"的画法，远景只放三簇、压小 */
+  const tuft=(bx,by,h,lean,wd)=>{
+    ctx.strokeStyle=wd?"rgba(72,96,46,.80)":"rgba(92,118,58,.74)";
+    ctx.lineWidth=1.5*cs; ctx.lineCap="round";
+    ctx.beginPath();
+    for(let i=-1;i<=1;i++){
+      const ox=i*2.0*cs, hh=h*(1-Math.abs(i)*.16);
+      ctx.moveTo(bx+ox,by);
+      ctx.quadraticCurveTo(bx+ox+lean*2.2*cs,by-hh*.64,bx+ox+lean*hh*.40,by-hh);
+    }
+    ctx.stroke();
+  };
+  tuft(W*.845,topY+6*cs,11*cs,-1,1);
+  tuft(W*.905,topY+3*cs,10*cs,-1,0);
+  tuft(W*.958,topY+0.5*cs,9*cs,-1,1);
+
+  /* 坡沿一颗小石，与左岸那颗同一族灰 */
+  ctx.beginPath();
+  ellipse(ctx,edgeX+12*cs,topY+13*cs,7.5*cs,5*cs,-.14);
+  ctx.fillStyle="#A2927C"; ctx.fill();
+  ctx.beginPath();
+  ellipse(ctx,edgeX+11.4*cs,topY+11.6*cs,5*cs,2.8*cs,-.2);
+  ctx.fillStyle="rgba(206,196,180,.78)"; ctx.fill();
+
+  ctx.restore();
+}
+
+function drawFarShore(){
+  /* 左岸（猫站）和右坡（老翁）原本像水面上漂着的两块岛：中间空着，谁也不挨着谁。
+     补一段"余脉"：从左岸坡脚往右伸出去、从右坡崖脚往左伸过来，中间被水气吞掉——
+     两头实、中段化开，读起来是同一片对岸的两端，又不会挡住鱼被提出水面的那一段。 */
+  const cs=L.cs, wy=L.waterY;
+  const x0=W*.505, x1=W*.848;
+  const topAt=t=>lerp(wy+15*cs, wy-13*cs, Math.pow(t,.92)) + Math.sin(t*Math.PI)*11*cs;
+  const botAt=t=>topAt(t)+11*cs;
+  const N=30;
+  ctx.save();
+  ctx.lineJoin="round";
+
+  /* 岸体：alpha 沿 x 走 S 形，两端贴住左岸/右坡，中段几乎透明 */
+  ctx.beginPath();
+  ctx.moveTo(x0,topAt(0));
+  for(let i=1;i<=N;i++){ const t=i/N; ctx.lineTo(lerp(x0,x1,t),topAt(t)); }
+  for(let i=N;i>=0;i--){ const t=i/N; ctx.lineTo(lerp(x0,x1,t),botAt(t)); }
+  ctx.closePath();
+  const g=ctx.createLinearGradient(x0,0,x1,0);
+  g.addColorStop(0,"rgba(216,193,152,.84)");
+  g.addColorStop(.16,"rgba(204,180,142,.58)");
+  g.addColorStop(.34,"rgba(198,176,140,.16)");
+  g.addColorStop(.50,"rgba(196,175,140,.04)");
+  g.addColorStop(.68,"rgba(202,180,144,.16)");
+  g.addColorStop(.86,"rgba(210,187,148,.58)");
+  g.addColorStop(1,"rgba(222,199,159,.92)");
+  ctx.fillStyle=g; ctx.fill();
+
+  /* 草顶：同样两头浓、中间断 —— 远岸不该在画面正中留下一条硬边 */
+  ctx.beginPath();
+  for(let i=0;i<=N;i++){ const t=i/N, x=lerp(x0,x1,t), y=topAt(t); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }
+  const cg=ctx.createLinearGradient(x0,0,x1,0);
+  cg.addColorStop(0,"rgba(124,150,88,.80)");
+  cg.addColorStop(.22,"rgba(124,150,88,.34)");
+  cg.addColorStop(.50,"rgba(124,150,88,.04)");
+  cg.addColorStop(.78,"rgba(124,150,88,.34)");
+  cg.addColorStop(1,"rgba(124,150,88,.80)");
+  ctx.lineWidth=3.2*cs; ctx.strokeStyle=cg; ctx.stroke();
+
+  /* 岸脚湿痕 + 水线，跟着同一套渐变衰减 */
+  ctx.beginPath();
+  for(let i=0;i<=N;i++){ const t=i/N, x=lerp(x0,x1,t), y=botAt(t)-2*cs; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }
+  ctx.lineWidth=4*cs;
+  const wg=ctx.createLinearGradient(x0,0,x1,0);
+  wg.addColorStop(0,"rgba(88,110,96,.26)"); wg.addColorStop(.34,"rgba(88,110,96,.06)");
+  wg.addColorStop(.66,"rgba(88,110,96,.06)"); wg.addColorStop(1,"rgba(88,110,96,.26)");
+  ctx.strokeStyle=wg; ctx.stroke();
+
+  ctx.beginPath();
+  for(let i=0;i<=N;i++){ const t=i/N, x=lerp(x0,x1,t), y=botAt(t); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }
+  ctx.lineWidth=1.8*cs;
+  const lg=ctx.createLinearGradient(x0,0,x1,0);
+  lg.addColorStop(0,"rgba(244,254,249,.42)"); lg.addColorStop(.34,"rgba(244,254,249,.07)");
+  lg.addColorStop(.66,"rgba(244,254,249,.07)"); lg.addColorStop(1,"rgba(244,254,249,.42)");
+  ctx.strokeStyle=lg; ctx.stroke();
+
   ctx.restore();
 }
 
@@ -3938,6 +4049,10 @@ function onTap(x,y){
 
 /* ===================== 首页 ===================== */
 function drawHome(dt){
+  /* 兜底：任何入口回到小院，姿态都得回“在家”。以前排行榜的“返回小院”只切了 Scene，
+     Game.mode 还停在 play/clear/over，首页就按局内站位算猫脚（水面线），
+     猫整个被顶到按钮组后面。这里再兜一层，杜绝同类漏改。 */
+  if(Game.mode!=="home"){ Game.mode="home"; Game.paused=false; }
   ctx.fillStyle="#FDF6E8"; ctx.fillRect(0,0,W,H);
   drawHomeWater(dt);
   drawHomeBank();          /* 猫脚下的岸，得压在水面之上 */
@@ -4560,7 +4675,7 @@ function drawHow(){
   }
   ctx.restore();
 
-  uiBtn("知道了",x+pad,y+h-64,w-pad*2,46,function(){ Sfx.step(); Scene="home"; },true);
+  uiBtn("知道了",x+pad,y+h-64,w-pad*2,46,function(){ Sfx.step(); goHome(); },true);
   HITS.push({x:x+pad,y:y+h-108,w:w-pad*2,h:36,fn:function(){ Sfx.step(); startTut(); }});
   ctx.save();
   ctx.font="800 12px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -4662,7 +4777,7 @@ function drawMap(){
   /* 路线图不只是一张图：左下角直接给"开始下一关"，不用再回首页 */
   const mapNext=clamp(save.maxLevel||1,1,LEVEL_N);
   uiBtn("开始第 "+mapNext+" 关",x+18,y+h-56,w-124,40,function(){ Sfx.step(); startLevel(mapNext); },true);
-  uiBtn("返回",x+w-92,y+h-56,72,40,function(){ Sfx.step(); Scene="home"; },false);
+  uiBtn("返回",x+w-92,y+h-56,72,40,function(){ Sfx.step(); goHome(); },false);
 }
 
 /* ===================== 新手教学 ===================== */
@@ -4991,7 +5106,7 @@ function drawShop(){
     else uiBtn(it.price+" 骨",bx2,by2,bw2,32,function(){ buy(it.id,it.price); },false);
   }
 
-  uiBtn("返回",x+w/2-62,y+h-56,124,40,function(){ Scene="home"; Sfx.back(); },false);
+  uiBtn("返回",x+w/2-62,y+h-56,124,40,function(){ Sfx.back(); goHome(); },false);
 }
 
 function actName(id){
@@ -5354,6 +5469,7 @@ function drawPlay(dt){
   drawBG(Game.t);
   drawPond(dt);
   drawNearBank();         /* 猫站的近岸浅滩：脚落在沙上，人才信它是岸上探身去抢 */
+  drawFarShore();         /* 两岸之间那条远景岸线：把左沙洲和右土坡连成同一条对岸 */
   drawAngler();           /* 钓鱼的老头在鱼和猫后面：猫从他前面走过去才正常 */
   drawBasket();
   drawFishAll();          /* 水里/跃起的鱼在水面之后、猫之前：猫在岸边更靠前，鱼不该糊在猫身上 */
@@ -5772,7 +5888,9 @@ function rankFetchGo(mode,attempt){
   let closed=false;
   /* 注意：这里不能再先置 closed 再调 fail —— fail 开头的 if(closed) return 会把超时吞掉，
      状态就永远停在 loading（切到全服榜一直转圈就是这个原因） */
-  const timer=setTimeout(function(){ if(closed) return; fail(new Error("请求超时")); },6000);
+  /* 9 秒超时 + 失败自动重试一次：云函数冷启动（首次还要建集合）常常 5~8 秒，
+     卡在 6 秒会白等一轮重试，比直接多等 3 秒还慢 */
+  const timer=setTimeout(function(){ if(closed) return; fail(new Error("请求超时")); },9000);
 
   function ok(list,rank,mine,gap){
     if(closed) return; closed=true; clearTimeout(timer);
@@ -6520,7 +6638,14 @@ function drawRank(dt){
   if(Rank.tab===0) drawRankOnline(x,y,w,h,dt);
   else drawRankFriends(x,y,w,h,dt);
 
-  uiBtn("返回小院",cx,y+h+10,cw,42,function(){ Sfx.back(); Scene="home"; },false);
+  if(Rank.tab===1){
+    /* 好友榜最容易“冷场”：只有自己一个人时，把分享做成主按钮，别让人只能干看着 */
+    const sw=Math.round((cw-10)*.56);
+    uiBtn("分享给好友",cx,y+h+10,sw,42,function(){ Sfx.step(); shareScore(); },true);
+    uiBtn("返回小院",cx+sw+10,y+h+10,cw-sw-10,42,function(){ Sfx.back(); goHome(); },false);
+  }else{
+    uiBtn("返回小院",cx,y+h+10,cw,42,function(){ Sfx.back(); goHome(); },false);
+  }
 }
 
 function drawRankOnline(x,y,w,h,dt){
@@ -6536,10 +6661,32 @@ function drawRankOnline(x,y,w,h,dt){
     ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
     ctx.fillText(IS_WECHAT?"仍在失败请检查云函数 rank 是否部署":"开发者：填游戏里 RANK_CFG 的 AppID / AppKey",x+w/2,y+h/2+30);
   }else if(Rank.state==="loading" && !Rank.list.length){
-    ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-    ctx.fillText("正在拉取全服成绩…",x+w/2,y+h/2-10);
-    ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.28)";
-    ctx.fillText("网络慢的话最多等 6 秒，会自动重试一次",x+w/2,y+h/2+12);
+    /* 空面板 + 一行小字最像“卡死了”。先摆几行骨架，让人看见“榜马上就来” */
+    const skH=Math.min(54,Math.max(44,h/9));
+    ctx.save();
+    for(let i=0;i<9;i++){
+      const ry=y+8+i*skH, rh=skH-6;
+      if(ry+rh>y+h-46) break;
+      ctx.beginPath(); rr(ctx,x+8,ry,w-16,rh,12);
+      ctx.fillStyle=i%2?"rgba(36,28,24,.035)":"rgba(36,28,24,.055)"; ctx.fill();
+      const mid=ry+rh/2;
+      ctx.beginPath(); rr(ctx,x+18,mid-8,14,16,5);
+      ctx.fillStyle="rgba(36,28,24,.05)"; ctx.fill();
+      ctx.beginPath(); ctx.arc(x+48,mid,11,0,TAU);
+      ctx.fillStyle="rgba(36,28,24,.06)"; ctx.fill();
+      ctx.beginPath(); rr(ctx,x+66,mid-10,Math.min(104,w*.34),10,5);
+      ctx.fillStyle="rgba(36,28,24,.05)"; ctx.fill();
+      ctx.beginPath(); rr(ctx,x+66,mid+3,Math.min(62,w*.21),8,4);
+      ctx.fillStyle="rgba(36,28,24,.04)"; ctx.fill();
+      ctx.beginPath(); rr(ctx,x+w-70,mid-8,44,7,3.5);
+      ctx.fillStyle="rgba(36,28,24,.045)"; ctx.fill();
+    }
+    ctx.restore();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
+    ctx.fillText("正在连服务器…",x+w/2,y+h-32);
+    ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
+    ctx.fillText("第一次进来要等云函数醒来，最多 9 秒",x+w/2,y+h-15);
   }else if(Rank.state==="err"){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
     ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-14);

@@ -157,9 +157,9 @@ function draw() {
   const list = friends
 
   if (!list.length) {
-    drawText('好友榜还是空的', w / 2, h / 2 - 30, 14, 'rgba(36,28,24,.55)', 'center', '900')
-    drawText('把游戏分享给好友，一起抢鱼比星', w / 2, h / 2 - 4, 12, 'rgba(36,28,24,.42)', 'center', '700')
-    drawText('自己上榜只需打一关', w / 2, h / 2 + 20, 11.5, 'rgba(36,28,24,.32)', 'center', '700')
+    drawText('好友榜还是空的', w / 2, h / 2 - 34, 15, 'rgba(36,28,24,.72)', 'center', '900')
+    drawText('把游戏分享给好友，一起抢鱼比星', w / 2, h / 2 - 4, 12.5, 'rgba(36,28,24,.58)', 'center', '800')
+    drawText('自己上榜只需打一关', w / 2, h / 2 + 22, 11.5, 'rgba(36,28,24,.44)', 'center', '700')
     return
   }
 
@@ -200,7 +200,7 @@ function draw() {
   if (shown <= 5 && roomLeft > 104) {
     const bx = pad - 2, bw = w - (pad - 2) * 2
     /* 卡紧贴列表下方：紧跟内容比悬在半空更像"这就是全部" */
-    const bh = Math.min(120, roomLeft - 30)
+    const bh = Math.min(104, roomLeft - 30)
     const by = usedBottom + 14
     ctx.save()
     ctx.beginPath()
@@ -211,16 +211,32 @@ function draw() {
     ctx.setLineDash([])
     ctx.restore()
     const cy0 = by + bh / 2
-    drawText('好友还不多，榜有点冷清', w / 2, cy0 - 20, 12.5, 'rgba(232,118,60,.95)', 'center', '900')
-    drawText('把游戏分享给好友，一点就进', w / 2, cy0 + 2, 10.5, 'rgba(36,28,24,.52)', 'center', '700')
-    drawText('好友越多，这个榜越有意思', w / 2, cy0 + 22, 10, 'rgba(36,28,24,.34)', 'center', '700')
+    drawText('好友还不多，榜有点冷清', w / 2, cy0 - 18, 12.5, 'rgba(232,118,60,1)', 'center', '900')
+    drawText('点下面的「分享给好友」，一点就进', w / 2, cy0 + 3, 10.5, 'rgba(36,28,24,.72)', 'center', '800')
+    drawText('好友越多，这个榜越有意思', w / 2, cy0 + 21, 10, 'rgba(36,28,24,.50)', 'center', '700')
     tailY = Math.min(h - 13, by + bh + 26)
+
+    /* 卡下面那一大片白最伤：摆成"空席位"，一眼就懂在等谁 */
+    let sy = by + bh + 14
+    while (sy + 46 < h - footer - 20) {
+      ctx.save()
+      ctx.beginPath()
+      roundRect(ctx, bx, sy, bw, 44, 12)
+      ctx.setLineDash([5, 5])
+      ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(36,28,24,.11)'; ctx.stroke()
+      ctx.setLineDash([])
+      ctx.restore()
+      drawText('空位 · 等好友来', w / 2, sy + 23, 10, 'rgba(36,28,24,.24)', 'center', '700')
+      sy += 52
+    }
+    /* 差距提示得跟着最后一行席位走，不能压在席位框里；实在没地方就让它画到画布外 */
+    tailY = (sy + 14 <= h - 6) ? (sy + 2) : (h + 80)
   }
 
   // 底部：把自己和上一名的差距写在明面上，制造"再打一关就能反超"的冲动
   const me = meInfo
   if (list.length === 1 && list[0].self) {
-    drawText('好友榜现在只有你，分享出去抢鱼', w / 2, tailY, 10.5, 'rgba(36,28,24,.40)', 'center', '700')
+    drawText('好友榜现在只有你，分享出去抢鱼', w / 2, tailY, 10.5, 'rgba(36,28,24,.62)', 'center', '800')
   } else if (me && me.rank > maxSlots) {
     /* 差得远还说"再打一关"就假了，按差距给不同说法 */
     const tail = me.gapStar <= 0 ? '追上前面只差一点用时'

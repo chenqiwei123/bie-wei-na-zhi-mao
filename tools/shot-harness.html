@@ -247,8 +247,13 @@ try{
             Rank.gap = 2;
             Rank.mine = { n: save.nick, s: save.catches, st: 20, sec: 363, c: save.bestCombo, upName: "喵喵拳" };
           }
-          /* 预览「我不在前 N 名」时的底部钉位行 */
-          var mrq = +(q.get("myrank") || 0);
+          /* 预览「正在拉取」的空榜骨架：rload=1 */
+          if (q.get("rload") === "1"){
+            RANK_CFG.http.base = "http://127.0.0.1:8145";
+            Rank.state = "loading"; Rank.list = []; Rank.myRank = 0; Rank.mine = null; Rank.gap = 0;
+            window.rankFetch = function(){};
+          }
+          /* 预览「我不在前 N 名」时的底部钉位行 */          var mrq = +(q.get("myrank") || 0);
           if (mrq > 0){
             var pinned = q.get("pinned") === "1", tries = 0;
             var tm = setInterval(function(){
