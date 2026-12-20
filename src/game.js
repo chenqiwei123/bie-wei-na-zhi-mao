@@ -3981,7 +3981,9 @@ function showRewarded(cb){
     p.catch(function(){
       try{
         rewardAd.load().then(function(){ return rewardAd.show(); }).catch(function(err){
-          console.error("激励视频 广告显示失败", err);
+          /* 用 warn 不用 error：开发者工具 3.18.2 的 reporter 钩子挂在 console.error 上，
+             一旦有 error 上报就会自己递归，把真实问题盖成 "Maximum call stack size exceeded" */
+          console.warn("激励视频 广告显示失败", err);
           const f=rewardCb; rewardCb=null;
           if(f) f("error");
         });
@@ -6881,31 +6883,40 @@ function silentWxProfile(){
   });
 }
 
-/* 微信头像 URL → 本地临时图 → 压缩 → 落盘 → 上云
-   网络图要走 downloadFile 域名白名单，白名单没配 thirdwx.qlogo.cn 就会失败；
-   失败时自动退到开放数据域共享画布那条路（不依赖域名，只是慢一点）。 */
+/* 微信头像：一律走开放数据域共享画布。
+   以前这里用 wx.getImageInfo 去读微信头像那个第三方域名，
+   没配 downloadFile 合法域名就直接 fail；开发者工具 3.18.2 会把这条 fail
+   当 error 上报，上报钩子自己递归，控制台就变成
+   "reporter error: Maximum call stack size exceeded"。
+   开放数据域画布不依赖任何域名白名单，绕开这一整条坑。 */
 function takeWechatAvatar(url){
-  const api=HOST.api;
-  if(!api||typeof api.getImageInfo!=="function"){ grabWechatAvatar(); return; }
-  api.getImageInfo({ src:url,
-    success:function(r){ if(r&&r.path) shrinkAvatar(r.path,applyAvatar); else grabWechatAvatar(); },
-    fail:function(){ grabWechatAvatar(); } });
+  grabWechatAvatar(false);
 }
 
 /* 小游戏主域拿不到真实微信头像（createUserInfoButton 只给匿名数据），
    但开放数据域还能读到：让它把头像画到共享画布左上角 + 右下角点一颗品红标记，
    主域按标记判断画好了，再把这 96×96 抓成图片落地、上云。 */
 let avGrabBusy=false;
-function grabWechatAvatar(){
+function grabWechatAvatar(autoPick){
+  const doPick=function(){ if(autoPick!==false) pickAvatar(); };
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
-  if(!odc||!WX.createCanvas||!WX.canvasToTempFilePath){ pickAvatar(); return; }
+  if(!odc||!WX.createCanvas||!WX.canvasToTempFilePath){
+    if(autoPick===false) toast("这台设备取不到微信头像，可以点相册自己选一张",3);
+    else doPick();
+    return;
+  }
   if(avGrabBusy) return;
   avGrabBusy=true;
   const S=96, PIECE=90;              /* 抓 90×90，避开右下角标记点 */
   odc.postMessage({ type:"selfavatar", size:S });
   let tries=0;
   const retry=function(){
-    if(tries>=10){ avGrabBusy=false; toast("微信头像没取到，从相册选一张",3); pickAvatar(); return; }
+    if(tries>=10){
+      avGrabBusy=false;
+      toast(autoPick===false?"微信头像没取到，可以点相册自己选一张":"微信头像没取到，从相册选一张",3);
+      doPick();
+      return;
+    }
     setTimeout(check,300);
   };
   const check=function(){
