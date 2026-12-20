@@ -267,6 +267,9 @@ try{
         } else if (sc === "tut"){
           startTut();
           if (q.get("tstep")) { tutGo(+q.get("tstep")); }
+        } else if (sc === "play" || sc === "clear" || sc === "over"){
+          /* 局内场景：模式得留在 play，不然猫按首页地面站位画，验不到岸边站位 */
+          if (sc === "play") { Game.mode = "play"; Scene = "play"; Game.introT = 0; }
         } else {
           Game.mode = "home"; Scene = sc;
         }

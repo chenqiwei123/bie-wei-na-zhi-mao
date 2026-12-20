@@ -474,7 +474,7 @@ function gnd(){ return L.groundY + (Game.mode==="home" ? H*0.10 : 0); }
 
 function catScale(){
   const base=L.cs*(Game.mode==="home"?1.02:1.14);
-  if(isPlayMode()) return Math.min(base,(L.waterY-150)/214);
+  if(isPlayMode()) return Math.min(base,(L.waterY-156)/214);
   return base;
 }
 
@@ -2274,6 +2274,141 @@ function drawFishAll(){
   }
 }
 
+/* 近岸：猫脚下这块沙洲。以前猫的脚正好踩在水面线上，看着像站在水上；
+   给脚下垫一块从画面左边伸进来的浅滩，它才是"站在岸边探身去抢鱼"。
+   滩面只到水面下 30cs，不盖住鱼的泳层（pondBounds.t 在水面下 52cs） */
+function drawNearBank(){
+  const cs=L.cs, wy=L.waterY, feetY=L.catFeetY;
+  const rx=W*.470;                    /* 岸沿在水里的收口 */
+  const topL=feetY-9*cs, topR=wy+4*cs;  /* 滩面左高右低，出画那头更厚 */
+  const botL=wy+48*cs, botR=wy+18*cs;
+  const topAt=x=>{
+    const k=clamp((x+4)/(rx+4),0,1);
+    return lerp(topL,topR,k*k*0.55+k*0.45);
+  };
+  ctx.save();
+  ctx.lineJoin="round";
+
+  /* 岸边浅水：沙岸入水那圈水应该比池心亮，缺了这层岸就像漂着的板子 */
+  const sg=ctx.createRadialGradient(rx-26*cs,wy+14*cs,0,rx-26*cs,wy+14*cs,104*cs);
+  sg.addColorStop(0,"rgba(206,246,234,.34)");
+  sg.addColorStop(.5,"rgba(192,236,224,.16)");
+  sg.addColorStop(1,"rgba(192,236,224,0)");
+  ctx.fillStyle=sg;
+  ellipse(ctx,rx-26*cs,wy+14*cs,104*cs,46*cs); ctx.fill();
+
+  /* 岸体：滩面 + 入水收口。沙色往暖里压，和画底那片沙滩同一族，才像同一条岸 */
+  ctx.beginPath();
+  ctx.moveTo(-4,botL);
+  ctx.lineTo(-4,topL);
+  ctx.quadraticCurveTo(W*.10,topL+1.2*cs,W*.245,topL+3.4*cs);
+  ctx.quadraticCurveTo(W*.365,topL+4.8*cs,rx,topR);
+  ctx.quadraticCurveTo(rx+11*cs,wy+22*cs,rx+4*cs,botR);
+  ctx.quadraticCurveTo(W*.30,botL-5*cs,-4,botL);
+  ctx.closePath();
+  const g=ctx.createLinearGradient(0,topL,0,botL);
+  g.addColorStop(0,"#EBD3A4");
+  g.addColorStop(.30,"#DCBE8C");
+  g.addColorStop(.74,"#BC9A6A");
+  g.addColorStop(1,"#8E7048");
+  ctx.fillStyle=g; ctx.fill();
+
+  /* 岸脚浑沙：岸是"沉"进水里的，不是浮在水上，边界得有一圈化开的沙雾 */
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-4,botL-8*cs);
+  ctx.quadraticCurveTo(W*.30,botL-14*cs,rx+3*cs,botR+1*cs);
+  ctx.quadraticCurveTo(rx+10*cs,botR+20*cs,W*.28,botL+24*cs);
+  ctx.lineTo(-4,botL+24*cs);
+  ctx.closePath();
+  const ug=ctx.createLinearGradient(0,botL-14*cs,0,botL+24*cs);
+  ug.addColorStop(0,"rgba(206,178,132,.62)");
+  ug.addColorStop(.42,"rgba(198,170,126,.34)");
+  ug.addColorStop(1,"rgba(190,164,122,0)");
+  ctx.fillStyle=ug; ctx.fill();
+  ctx.restore();
+
+  /* 草皮：岸顶那一条，颜色压深，人才不会把它读成水下的沙 */
+  ctx.beginPath();
+  ctx.moveTo(-4,topL+1*cs);
+  ctx.quadraticCurveTo(W*.10,topL+2.6*cs,W*.245,topL+5*cs);
+  ctx.quadraticCurveTo(W*.340,topL+6.6*cs,W*.432,topL+9.2*cs);
+  ctx.lineTo(W*.424,topL+15.4*cs);
+  ctx.quadraticCurveTo(W*.330,topL+12.4*cs,W*.240,topL+10.6*cs);
+  ctx.quadraticCurveTo(W*.10,topL+8.6*cs,-4,topL+7.4*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(147,174,108,.95)"; ctx.fill();
+  ctx.fillStyle="rgba(110,138,74,.62)";
+  ctx.beginPath();
+  ctx.moveTo(-4,topL+5.6*cs);
+  ctx.quadraticCurveTo(W*.10,topL+7.2*cs,W*.240,topL+9.2*cs);
+  ctx.quadraticCurveTo(W*.330,topL+11*cs,W*.430,topL+13.4*cs);
+  ctx.lineTo(W*.428,topL+15.4*cs);
+  ctx.quadraticCurveTo(W*.330,topL+12.4*cs,W*.240,topL+10.6*cs);
+  ctx.quadraticCurveTo(W*.10,topL+8.6*cs,-4,topL+7.4*cs);
+  ctx.closePath(); ctx.fill();
+
+  /* 沙纹：几道横向浅亮弧，破掉平涂色块的塑料感 */
+  ctx.strokeStyle="rgba(255,248,226,.34)"; ctx.lineWidth=1.7*cs; ctx.lineCap="round";
+  for(const q of [[.02,.14,.55],[.05,.19,.72],[.10,.22,.48],[.34,.20,.62],[.38,.24,.5]]){
+    const x0=W*q[0], y0=topL+q[1]*22*cs, ww=W*q[2]*.24;
+    ctx.beginPath();
+    ctx.moveTo(x0,y0);
+    ctx.quadraticCurveTo(x0+ww*.5,y0+2.6*cs,x0+ww,y0-.6*cs);
+    ctx.stroke();
+  }
+
+  /* 湿沙：从水线往上涮出来的那道深色 */
+  ctx.beginPath();
+  ctx.moveTo(rx,topR);
+  ctx.quadraticCurveTo(rx+11*cs,wy+22*cs,rx+4*cs,botR);
+  ctx.lineTo(-4,botL);
+  ctx.lineTo(-4,botL-13*cs);
+  ctx.quadraticCurveTo(W*.30,botL-19*cs,rx-6*cs,botR-16*cs);
+  ctx.quadraticCurveTo(rx+2*cs,wy+16*cs,rx,topR);
+  ctx.closePath();
+  ctx.fillStyle="rgba(96,120,104,.26)"; ctx.fill();
+
+  /* 岸脚白沫：水在沙上咬出的那一线亮边，两道才读得出"水在动" */
+  ctx.beginPath();
+  ctx.moveTo(rx+1*cs,topR+1*cs);
+  ctx.quadraticCurveTo(rx+10*cs,wy+22*cs,rx+3*cs,botR);
+  ctx.quadraticCurveTo(W*.30,botL-4.5*cs,-4,botL-1*cs);
+  ctx.lineWidth=2.7*cs; ctx.strokeStyle="rgba(244,254,249,.52)"; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(rx+2*cs,topR+3*cs);
+  ctx.quadraticCurveTo(rx+8*cs,wy+26*cs,rx+1.5*cs,botR+4*cs);
+  ctx.quadraticCurveTo(W*.30,botL+1*cs,-4,botL+3*cs);
+  ctx.lineWidth=1.3*cs; ctx.strokeStyle="rgba(236,252,246,.30)"; ctx.stroke();
+
+  /* 草丛：三五根短弧成簇。单根长线会像掉在沙上的草棍 */
+  const tuft=(bx,by,h,lean,wd)=>{
+    ctx.strokeStyle=wd?"rgba(74,102,50,.92)":"rgba(96,126,62,.86)";
+    ctx.lineWidth=1.9*cs; ctx.lineCap="round";
+    ctx.beginPath();
+    for(let i=-1;i<=1;i++){
+      const ox=i*2.3*cs, hh=h*(1-Math.abs(i)*.16);
+      ctx.moveTo(bx+ox,by);
+      ctx.quadraticCurveTo(bx+ox+lean*2.2*cs,by-hh*.64,bx+ox+lean*hh*.40,by-hh);
+    }
+    ctx.stroke();
+  };
+  tuft(W*.028,topAt(W*.028)+7*cs,14*cs,-1,1);
+  tuft(W*.372,topAt(W*.372)+7.5*cs,16*cs,-1,0);
+  tuft(W*.404,topAt(W*.404)+8*cs,11*cs,1,1);
+  tuft(W*.438,topAt(W*.438)+8.6*cs,13*cs,-1,0);
+
+  /* 一颗半露的石头压住右端收口，暖灰才跟沙岸一体 */
+  ctx.beginPath();
+  ellipse(ctx,rx-16*cs,wy+10*cs,10*cs,6.8*cs,-.16);
+  ctx.fillStyle="#A2927C"; ctx.fill();
+  ctx.beginPath();
+  ellipse(ctx,rx-17.5*cs,wy+7.6*cs,7.2*cs,3.8*cs,-.22);
+  ctx.fillStyle="rgba(206,196,180,.8)"; ctx.fill();
+
+  ctx.restore();
+}
+
 /* ===================== 姜太公：水面上那位钓鱼的 ===================== */
 /* 玩法成立的前提在这里：鱼不是自己蹦出水面的，是竿子把它提上来的。
    人坐在滩上靠右，长竿从左肩挑到水面上方，鱼线从竿尖垂到鱼嘴上。
@@ -3594,7 +3729,7 @@ function layout(){
 
   L.waterY   =H*(portrait?.455:.525);
   L.pondB    =H*(portrait?.715:.760);
-  L.catFeetY =L.waterY;
+  L.catFeetY =L.waterY-6*L.cs;   /* 抬到近岸浅滩面上，不再脚踩水面线 */
   L.playCatX =W*(portrait?.21:.15);
   L.basketX  =W*.5;
   L.basketY  =H*(portrait?.805:.825);
@@ -4555,6 +4690,7 @@ function drawTut(dt){
   ctx.fillStyle="#FDF6E8"; ctx.fillRect(0,0,W,H);
   drawBG(Game.t);
   drawPond(dt);
+  drawNearBank();         /* 猫站的近岸浅滩，得压在水面之上、猫的身下 */
   drawAngler();           /* 教学里也得有人钓，不然鱼凭空出水 */
   drawCatScene(dt);
   drawParticles(); drawFloaters();
@@ -5135,6 +5271,7 @@ function drawPause(){
 function drawPlay(dt){
   drawBG(Game.t);
   drawPond(dt);
+  drawNearBank();         /* 猫站的近岸浅滩：脚落在沙上，人才信它是岸上探身去抢 */
   drawAngler();           /* 钓鱼的老头在鱼和猫后面：猫从他前面走过去才正常 */
   drawBasket();
   drawFishAll();          /* 水里/跃起的鱼在水面之后、猫之前：猫在岸边更靠前，鱼不该糊在猫身上 */
