@@ -363,18 +363,18 @@ const Sfx={
   deny(){ this.tone({f:230,f2:150,dur:.14,type:"square",vol:.14}); },
   levelUp(){ [523,659,784].forEach((f,i)=>this.tone({f,dur:.15,type:"triangle",vol:.17,delay:i*.08})); },
   lick(){ this.noiseHit({dur:.09,vol:.13,freq:2500,type:"bandpass"}); },
-  yawnSfx(){ this.tone({f:320,f2:140,dur:.5,type:"sine",vol:.13}); },
   star(i){ const f=[659,784,988][clamp(i,0,2)]; this.tone({f,dur:.2,type:"triangle",vol:.2}); this.tone({f:f*1.5,dur:.14,type:"sine",vol:.1,delay:.05}); },
 };
 /* ---------- 猫叫（真实猫声，走 InnerAudioContext） ----------
-   9 段全部是真实家猫的叫声与情绪：短喵、打招呼的 mrrp、得意的两声喵呜、
-   不耐烦的低吟、炸毛哈气、认输的呼噜、拖长音的嗷呜、哈欠、舔爪的啧。
+   8 段全部是真实家猫的叫声与情绪：短喵、打招呼的 mrrp、得意的两声喵呜、
+   不耐烦的低吟、炸毛哈气、认输的呼噜、拖长音的嗷呜、舔爪的啧。
+   打哈欠不出声（原本那一段已按要求删除）。
    每段独立实例，play() 里带节流，多条鱼同时被抓也不会叠成噪音。
    玩家可以在「货架 → 猫音效」里逐段试听、逐段关掉（save.voiceOff）。 */
 const CatVoice={
   pool:{},on:true,warm:false,lastAt:{},
-  gap:{meow:850,ha:1100,huh:1500,yawn:2400,lick:1400,mrrp:900,purr:2600,hiss:1800,yowl:2200},
-  names:["meow","ha","huh","yawn","lick","mrrp","purr","hiss","yowl"],
+  gap:{meow:850,ha:1100,huh:1500,lick:1400,mrrp:900,purr:2600,hiss:1800,yowl:2200},
+  names:["meow","ha","huh","lick","mrrp","purr","hiss","yowl"],
   warmup(){
     if(this.warm||!WX||!WX.createInnerAudioContext) return;
     this.warm=true;
@@ -4218,14 +4218,12 @@ function startHomeAct(id){
   else if(id==="hop") Sfx.boing();
   else if(id==="stretch") Sfx.boing();
   else if(id==="lick") Sfx.lick();
-  else if(id==="yawn") Sfx.yawnSfx();
   playActVoice(id);
 }
-/* 每个动作配一句"语气"：哈欠有哈欠的声、舔爪有舔爪的啧，
-   扑和跳是短促的喵，伸懒腰是懒懒的一声"嗯" */
+/* 每个动作配一句"语气"：舔爪有舔爪的啧，扑和跳是短促的喵，
+   伸懒腰是懒懒的一声"嗯"。打哈欠按需求不出声。 */
 function playActVoice(id){
-  if(id==="yawn") CatVoice.play("yawn",.9);
-  else if(id==="lick") CatVoice.play("lick",.85);
+  if(id==="lick") CatVoice.play("lick",.85);
   else if(id==="pounceA") CatVoice.play("meow",.55);
   else if(id==="hop") CatVoice.play("meow",.45);
   else if(id==="stretch") CatVoice.play("huh",.5);
@@ -5129,7 +5127,6 @@ const VOICES=[
   {id:"hiss",name:"哈气",tag:"炸毛",scene:"连击冲到 10 以上，它炸毛警告你别太过分"},
   {id:"purr",name:"呼噜",tag:"通关",scene:"通关结算，它认输，呼噜着蹭你"},
   {id:"yowl",name:"嗷呜",tag:"失败",scene:"时间到没抢够，它拖长音冲你抗议"},
-  {id:"yawn",name:"哈欠",tag:"点猫",scene:"首页点猫、它演打哈欠时的那一口气"},
   {id:"lick",name:"啧",tag:"点猫",scene:"首页点猫、它演舔爪时的啧、啧两声"}
 ];
 const VOICE_ST={id:"meow",t:0};
@@ -5325,7 +5322,6 @@ function playPerk(id){
   Game.perk={id:id,t:PERK_DUR[id]||1.2,dur:PERK_DUR[id]||1.2};
   if(id==="lick") Sfx.lick();
   else if(id==="stretch") Sfx.boing();
-  else Sfx.yawnSfx();
 }
 function updatePerk(dt){
   const p=Game.perk;
@@ -5983,10 +5979,15 @@ function rankFetchGo(mode,attempt){
   }
   function fail(e){
     if(closed) return; closed=true; clearTimeout(timer);
-    if(attempt<1){ setTimeout(function(){ rankFetchGo(mode,attempt+1); },400); return; }
-    Rank.err=String((e&&e.message)||e||"网络错误");
+    /* 以前这里会自动重试一次，结果同一次失败被微信上报两遍（控制台两串红字，
+       还把真正的错误盖住）。失败就失败，信息留全，交给用户点重试。 */
+    const msg=String((e&&e.message)||e||"网络错误");
+    Rank.err=msg;
     Rank.state=Rank.list.length?"ok":"err";
     Rank.stale=Rank.list.length>0;
+    /* 失败原因原样落到存档：控制台被平台报错刷掉、截图也看不清时，
+       还能从 bfmcat_lasterr 里取到真正的那一条 */
+    try{ WX.setStorageSync("bfmcat_lasterr", JSON.stringify({t:Date.now(),mode:mode,msg:msg})); }catch(err){}
   }
 
   if(mode==="cloud"){
@@ -6883,11 +6884,22 @@ function drawRankOnline(x,y,w,h,dt){
   }else if(Rank.state==="err"){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
     ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-30);
-    /* 把真实原因摆出来：真机上截图就能定位，不用猜 */
-    const why=String(Rank.err||"").replace(/\s+/g," ").trim().slice(0,40);
+    /* 把真实原因摆出来：真机上截图就能定位，不用猜。按像素宽折行（不按字数切，
+       否则单词会被拦腰斩断），最多两行 */
+    const why=String(Rank.err||"").replace(/\s+/g," ").trim();
     if(why){
       ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
-      ctx.fillText(why,x+w/2,y+h/2-8);
+      const maxW=w-36, lines=[];
+      let line="";
+      for(const ch of why.slice(0,90)){
+        if(ctx.measureText(line+ch).width>maxW){
+          lines.push(line);
+          if(lines.length>=2){ line=""; break; }
+          line=ch;
+        }else line+=ch;
+      }
+      if(line&&lines.length<2) lines.push(line);
+      for(let i=0;i<lines.length;i++) ctx.fillText(lines[i],x+w/2,y+h/2-14+i*13);
     }
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
     ctx.fillText(rankMode()==="http"?"点这里重试 · 检查榜单域名是否已加白名单":"点这里重试",x+w/2,y+h/2+18);
