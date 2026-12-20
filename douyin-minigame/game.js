@@ -4239,7 +4239,7 @@ function drawHome(dt){
     ctx.font="800 "+Math.round(clamp(W*.030,10,12))+"px "+FONT;
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.fillStyle="rgba(36,28,24,.55)";
-    ctx.fillText("点一下猫：伸懒腰 · 舔爪 · 扑蝴蝶",cx,hy+hh/2+1);
+    ctx.fillText("点一下猫，它会演给你看",cx,hy+hh/2+1);
     ctx.restore();
   }
 
@@ -4306,7 +4306,7 @@ function startHomeAct(id){
   Home.last=id;
   Home.say={text:HOME_ACT_SAY[id]||"",t:0,dur:Math.min(1.5,HOME_ACT_DUR[id])};
   if(id==="pounceA"){
-    const cs=L.cs;
+    const cs=catScale();                       /* 必须跟猫的绘制缩放一致，别再拿 L.cs 放大 */
     Home.fly={x:catXNow()+rand(84,104)*cs, y:catGround()-rand(126,148)*cs,
               t:0, baseX:catXNow(), esc:0, ph:rand(0,6)};
     Sfx.pop();
@@ -4480,11 +4480,13 @@ function drawActMouthAt(id,k,t,cx,cy,s){
     return;
   }
   if(id!=="yawn"&&id!=="lick") return;
-  const mx=cx+33*s, my=cy-99*s;
+  /* 嘴的落点：mouthPos() 的 -104 其实是鼻子高度，真正的嘴在它下面约 12 个单位，
+     所以这里单独取 -92；否则打哈欠的嘴会把鼻子盖成一个黑点 */
+  const mx=cx+42*s, my=cy-92*s;
   ctx.save();
   if(id==="yawn"){
     const o=Math.sin(Math.PI*clamp(k,0,1));
-    ctx.beginPath(); ellipse(ctx,mx,my+2*s,(5.5+7*o)*s,(3+6*o)*s);
+    ctx.beginPath(); ellipse(ctx,mx,my+1*s,(5+6.4*o)*s,(2.8+5.2*o)*s);
     ctx.fillStyle="#7A2A22"; ctx.fill();
     ctx.lineWidth=1.6*s; ctx.strokeStyle=P.ink; ctx.stroke();
     ctx.font="800 "+Math.round(Math.max(10,12*s))+"px "+FONT;
@@ -4526,8 +4528,9 @@ function drawHomeActMouth(){
   const a=Home.act;
   if(!a||(a.id!=="lick"&&a.id!=="yawn"&&a.id!=="stretch")) return;
   if(Home.fly) return;
-  const k=clamp(a.t/a.dur,0,1), cs=L.cs, hp=homeActPose();
-  /* 位图猫是 3/4 侧脸，嘴在身体中心偏右一点；这里单独算，别蹭闯关那套偏移 */
+  /* 位图猫是 3/4 侧脸，嘴在身体中心偏右一点；这里单独算，别蹭闯关那套偏移。
+     缩放必须用 catScale()：猫是按 catScale 画的，用 L.cs 会把打哈欠的嘴画到头顶上去 */
+  const k=clamp(a.t/a.dur,0,1), cs=catScale(), hp=homeActPose();
   drawActMouthAt(a.id,k,a.t,catXNow()+(hp?hp.dx*cs:0),catGround(),cs);
 }
 /* 动作名气泡：点了猫必须让它"说一句"自己在干什么 */
@@ -4865,11 +4868,13 @@ function drawMap(){
     ctx.font="900 "+Math.round(rad*.72)+"px "+FONT;
     ctx.fillStyle=cls==="lock"?"rgba(36,28,24,.35)":"#241C18";
     ctx.fillText(String(n),nx,ny+1);
-    // 星
-    for(let s=0;s<3;s++){
-      ctx.font=Math.round(rad*.50)+"px "+FONT;
-      ctx.fillStyle=s<st?"#C97B2E":"rgba(36,28,24,.16)";
-      ctx.fillText("★",nx+(s-1)*rad*.52,ny+rad+9);
+    // 星：没解锁的关卡不画星，免得和折返路线的虚线缠在一起看着像糊了
+    if(unlocked){
+      for(let s=0;s<3;s++){
+        ctx.font=Math.round(rad*.44)+"px "+FONT;
+        ctx.fillStyle=s<st?"#C97B2E":"rgba(36,28,24,.16)";
+        ctx.fillText("★",nx+(s-1)*rad*.66,ny+rad+10);
+      }
     }
     ctx.restore();
     if(unlocked){
@@ -7468,7 +7473,6 @@ function boot(){
   }
   RAF(frame);
 }
-
 
 
 boot();
