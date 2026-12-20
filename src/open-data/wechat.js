@@ -183,6 +183,13 @@ function fmt(s) {
 
 function draw() {
   const w = view.w, h = view.h
+  /* 共享画布的宽高由主域来设（开放数据域设了在部分基础库上不生效）。
+     改写 width 会把上下文状态整体重置，所以每次绘制前都重新建立一遍 dpr 变换，
+     不能指望 onMessage 里那次一定活到现在——上一版就是这里断了，
+     画布只有逻辑尺寸、内部却按 dpr 放大画，结果整块榜被放大、右侧被裁。 */
+  try {
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0)
+  } catch (e) {}
   ctx.clearRect(0, 0, w, h)
   const list = friends
 

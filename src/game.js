@@ -7282,10 +7282,18 @@ function drawRankOnline(x,y,w,h,dt){
 function drawRankFriends(x,y,w,h,dt){
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
   const sc=odc?odc.canvas:null;
-  const ready=!!(sc&&sc.width);
   rankEmpty+=dt;
+  let ready=false, scReset=false;
 
   if(odc){
+    /* 共享画布的物理尺寸必须由主域来定：开放数据域里设 width 在部分基础库上不生效，
+       那边却仍按 DPR 放大绘制，结果整块榜被放大、右侧和底部被裁掉。
+       尺寸变了就重置 rankSent，逼开放数据域按新尺寸重画一遍。 */
+    if(sc){
+      const pw=Math.round(w*DPR), ph=Math.round(h*DPR);
+      if(sc.width!==pw||sc.height!==ph){ sc.width=pw; sc.height=ph; rankSent=false; rankEmpty=0; scReset=true; }
+    }
+    ready=!!(sc&&sc.width);
     const rr3=saveRecText();
     const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),
       me:{ n:String(save.nick||"我"), st:rr3.starSum, sec:rr3.timeSum, fish:rr3.catches, done:rr3.done, a:(presetId(save.avatar)>=0?save.avatar:"") },
@@ -7306,8 +7314,8 @@ function drawRankFriends(x,y,w,h,dt){
   ctx.beginPath(); rr(ctx,x,y,w,h,18);
   ctx.fillStyle=P.paper; ctx.fill();
   ctx.clip();
-  if(ready){ ctx.drawImage(sc,0,0,sc.width,sc.height,x,y,w,h); }
-  else{
+  if(ready&&!scReset){ ctx.drawImage(sc,0,0,sc.width,sc.height,x,y,w,h); }
+  else if(!scReset){
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="700 13px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
     ctx.fillText(Native.on?"点这里打开 Game Center 排行榜":(IS_ALIPAY?"本端暂不支持好友榜":(IS_DOUYIN?"排行榜要在抖音里打开":(PLATFORM==="web"?"网页版看不了好友榜":"排行榜要在微信里打开"))),x+w/2,y+h/2-14);

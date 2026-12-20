@@ -96,5 +96,20 @@ chk("done() 里对 draw 包了 try/catch", /try\s*\{\s*merge\(\);\s*draw\(\)\s*\
 chk("兜底里有可读文案", /好友榜没画出来/.test(src));
 chk("兜底日志用 warn 不用 error", !/console\.error\s*\(/.test(src));
 
+/* 4. 共享画布尺寸必须由主域设置，否则开放数据域按 dpr 画、画布却只有逻辑尺寸，
+      整块榜会被放大并裁掉右侧 —— 真机那次就是这个问题 */
+const gameSrc = fs.readFileSync(path.join(root, "src/game.js"), "utf8");
+const rankFn = sliceFn(gameSrc, "function drawRankFriends(x,y,w,h,dt){");
+chk("主域在渲染前设置共享画布物理尺寸", /sc\.width\s*=\s*pw/.test(rankFn) && /sc\.height\s*=\s*ph/.test(rankFn));
+chk("尺寸按 DPR 换算", /Math\.round\(w\s*\*\s*DPR\)/.test(rankFn));
+chk("尺寸变化时逼迫重发重画", /rankSent\s*=\s*false/.test(rankFn));
+chk("drawImage 用画布物理尺寸作源、逻辑尺寸作目标",
+  /drawImage\(sc,\s*0,\s*0,\s*sc\.width,\s*sc\.height,\s*x,\s*y,\s*w,\s*h\)/.test(rankFn));
+
+/* 5. 开放数据域每次绘制都重建 dpr 变换，不依赖 onMessage 那次是否还活着 */
+const drawFn = sliceFn(src, "function draw() {");
+chk("draw() 里重建 dpr 变换", /setTransform\(view\.dpr/.test(drawFn), drawFn.slice(0, 200));
+chk("transform 在 clearRect 之前", drawFn.indexOf("setTransform") < drawFn.indexOf("clearRect"));
+
 console.log("\n" + (fail === 0 ? "全部通过" : "有失败") + "：" + pass + " PASS / " + fail + " FAIL");
 process.exit(fail === 0 ? 0 : 1);
