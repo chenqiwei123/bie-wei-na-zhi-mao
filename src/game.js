@@ -4716,12 +4716,17 @@ function drawHomeFish(){
 }
 
 /* ===================== 玩法说明 ===================== */
+/* 这里的每一条都要跟当前实现对上，改了玩法记得同步：
+   目标条数/时间/扣秒见 levelCfg()，假跳出/双鱼/佯攻的起始关卡也在那里 */
 const HOW_RULES=[
-  "姜太公把鱼钓出水面。鱼身上有绿环，环缩完它就脱钩落回水里。",
-  "猫会伸爪抢鱼：爪影上连着虚线的鱼就要被抢，抓住时机点它。",
+  "姜太公把鱼钓出水面。鱼身上的绿环缩完，它就脱钩落回水里。",
+  "猫会伸爪抢鱼：爪影连着虚线的鱼就要被抢，抓住时机点它。",
   "爪快落下的瞬间点中＝拔河，再点一下把鱼抢回来，连击 +2。",
-  "抢够目标条数过关。猫抢走一条，倒计时就少几秒，越往后扣得越狠。",
-  "时间到还差几条就输了，可看一次视频补 15 秒，每关一次。"
+  "抢够目标条数过关（第 1~3 关 6 条，越往后越多）。猫抢走一条扣 3~6 秒。",
+  "时间不够可看一次视频补 15 秒，每关一次。",
+  "第 5 关起鱼会假跳出，第 7 关起两条前后脚出水，第 10 关起猫爪会佯攻——看着要落，其实没落。",
+  "排行榜分全服榜和好友榜，进去先设头像和昵称，好友才认得出你。",
+  "猫咪动作在货架里买，点猫就演；声音柜里能单独听 8 段猫叫。"
 ];
 function wrapText(text,maxW,font){
   ctx.save(); ctx.font=font;
@@ -4741,17 +4746,18 @@ function wrapText(text,maxW,font){
 function drawHow(){
   HITS.length=0;
   ctx.fillStyle="rgba(36,28,24,.55)"; ctx.fillRect(0,0,W,H);
-  const w=Math.min(W-32,420), pad=22, inner=w-pad*2;
-  const bodyFont="600 13.5px "+FONT, lh=21;
+  const w=Math.min(W-32,430), pad=22, inner=w-pad*2;
+  const bodyFont="600 12.8px "+FONT, lh=19.8;
 
   let blocks=[];
   let total=0;
   for(let i=0;i<HOW_RULES.length;i++){
     const lines=wrapText((i+1)+"  "+HOW_RULES[i],inner-8,bodyFont);
     blocks.push(lines);
-    total+=lines.length*lh+9;
+    total+=lines.length*lh+7;
   }
-  const h=Math.min(H-90, 96+total+78);
+  /* 高度跟着条数走，底部固定留出「再听一遍 / 知道了」的位置，不会压在一起 */
+  const h=Math.min(H-72, 76+total+124);
   const x=(W-w)/2, y=(H-h)/2;
   uiCard(x,y,w,h);
 
@@ -4912,7 +4918,7 @@ function tutMsg(){
     if(T.phase==="done") return "挣脱成功，这样能拿 2 连击";
     return T.pawK>.80?"就是现在，点它":"猫爪的虚线快碰到鱼时点它";
   }
-  return "猫每抢走一条就扣几秒，抢够目标条数就过关";
+  return "抢够 6 条就过关。猫抢走一条扣 3 秒，时间不够可以看视频补 15 秒";
 }
 
 function updateTut(dt){
