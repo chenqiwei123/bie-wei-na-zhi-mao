@@ -283,6 +283,9 @@ try{
         if (sc === "shop" && q.get("stab")) { try{ SHOP.tab = +q.get("stab"); if(q.get("vid")) VOICE_ST.id = q.get("vid"); }catch(e){} }
         /* boot 里的资料引导可能比本脚本晚一步弹出，收尾时强制回目标界面 */
         if (sc === "rank") setTimeout(function(){ try{ Scene = "rank"; profileFrom = "home"; }catch(e){} }, 450);
+        /* 复现"从排行榜/结算返回小院，但 mode 没归位"的脏状态：staleplay=1
+           （用来验 drawHome 的兜底是否把猫重新摆回岸上） */
+        if (q.get("staleplay") === "1"){ Game.mode = "play"; Scene = "home"; }
         Game.timeScale = 0;
       }
     }catch(e){ document.title = "ERR:" + e.message; }

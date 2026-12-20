@@ -2292,10 +2292,13 @@ function drawJumpFish(f){
   }
 }
 
-function drawFishAll(){
-  const cs=L.cs;
+/* layer="under" 只画水里游的（在猫之下）；layer="over" 只画离开水面的
+   （跳起/被拉住/飞向鱼篓/被叼走，必须压在猫身上）——鱼跳起来被猫挡住，就没人知道该点哪 */
+function drawFishAll(layer){
+  const cs=L.cs, over=(layer==="over");
   for(const f of Game.fish){
     if(f.state==="swim"){
+      if(over) continue;
       if(f.fakeT>0){
         /* 假跳出：只有一圈涟漪 */
         ctx.save(); ctx.globalAlpha=.5; ctx.strokeStyle="#D8F1EA"; ctx.lineWidth=2;
@@ -2321,6 +2324,7 @@ function drawFishAll(){
       }
       continue;
     }
+    if(!over) continue;
     if(f.state==="jump"||f.state==="tug"){ drawJumpFish(f); continue; }
     if(f.state==="fly"){
       const k=clamp(f.flyT/f.flyDur,0,1);
@@ -5472,9 +5476,10 @@ function drawPlay(dt){
   drawFarShore();         /* 两岸之间那条远景岸线：把左沙洲和右土坡连成同一条对岸 */
   drawAngler();           /* 钓鱼的老头在鱼和猫后面：猫从他前面走过去才正常 */
   drawBasket();
-  drawFishAll();          /* 水里/跃起的鱼在水面之后、猫之前：猫在岸边更靠前，鱼不该糊在猫身上 */
+  drawFishAll("under");   /* 水里游的鱼压在猫下面：猫在岸边更靠前，水里那层不该糊在猫身上 */
   drawRodLine();          /* 鱼线压在鱼身上，鱼才像"被钩着提上来的" */
   drawCatScene(dt);
+  drawFishAll("over");    /* 被提出水面/飞走的鱼画在猫之上：跳起来的鱼得看得见、点得到 */
   drawBonePile();
   drawShadowLayer();
   drawPawLayer();
