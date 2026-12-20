@@ -472,8 +472,10 @@ const FISH_SKIN={
 
 function gnd(){ return L.groundY + (Game.mode==="home" ? H*0.10 : 0); }
 
+/* 猫的整体显示比例：0.6 = 比原来小 40%（用户真机要求：猫太大，压住场景与鱼） */
+const CAT_SIZE=0.6;
 function catScale(){
-  const base=L.cs*(Game.mode==="home"?1.02:1.14);
+  const base=L.cs*(Game.mode==="home"?1.02:1.14)*CAT_SIZE;
   if(isPlayMode()) return Math.min(base,(L.waterY-156)/214);
   return base;
 }
@@ -5682,8 +5684,14 @@ function cloudCall(data,cb){
   try{
     if(!cloudReady){ c.init({ env:RANK_CFG.env, traceUser:false }); cloudReady=true; }
     c.callFunction({ name:RANK_CFG.fn||"rank", data:data,
-      success:function(r){ cb(null,(r&&r.result)||null); },
-      fail:function(e){ cb(new Error((e&&e.errMsg)||"云函数调用失败"),null); } });
+      success:function(r){
+        const v=(r&&r.result)||null;
+        /* 云函数内部抛错时，success 里拿到的是 {errCode,errMsg}，以前一律当成"云函数返回异常"，
+           真实原因被吞掉，真机上永远只看到"没连上"。这里把平台错误码原样带出去。 */
+        if(v&&v.errCode){ cb(new Error(String(v.errMsg||("云函数错误码 "+v.errCode)).slice(0,160)),null); return; }
+        cb(null,v);
+      },
+      fail:function(e){ cb(new Error(String((e&&(e.errMsg||e.message))||"云函数调用失败").slice(0,160)),null); } });
   }catch(e){ cb(e,null); }
 }
 
@@ -5786,6 +5794,11 @@ function rankRename(){
     return;
   }
   const api=HOST.api;
+  /* 小游戏没有 input 组件，wx.showModal 的 editable 只有小程序支持：
+     以前走 showModal 拿到的是空 content，于是"点了改昵称没反应"。改用原生键盘。 */
+  if(api && typeof api.showKeyboard==="function"){
+    if(kbEdit({ value:save.nick||"", max:10, tip:"起个名字（最多 10 个字）", onOk:ok })) return;
+  }
   if(api && typeof api.showModal==="function"){
     try{
       api.showModal({ title:"起个名字", editable:true, placeholderText:"最多 10 个字", content:save.nick||"",
@@ -5794,6 +5807,70 @@ function rankRename(){
     }catch(e){}
   }
   toast("当前端不支持改名，去网页版改一下");
+}
+
+/* ===== 昵称输入层 =====
+   小游戏只能用 wx.showKeyboard（抖音/支付宝同名接口），输入内容得自己画出来：
+   键盘一弹起就盖住下半屏，卡片固定放在屏幕上部 22% 处。 */
+const KB={on:false,text:"",tip:"",max:10,onOk:null,handlers:null};
+function kbEdit(o){
+  const api=HOST.api;
+  if(!api||typeof api.showKeyboard!=="function") return false;
+  KB.on=true; KB.text=String(o.value||""); KB.tip=o.tip||"输入内容";
+  KB.max=o.max||10; KB.onOk=o.onOk||function(){};
+  const onIn=function(r){ if(!KB.on) return; KB.text=String((r&&r.value)!=null?r.value:KB.text).slice(0,KB.max); };
+  const onDone=function(r){
+    if(!KB.on) return;
+    const v=String((r&&r.value)!=null?r.value:KB.text);
+    const cb=KB.onOk;
+    kbClose();
+    cb(v);
+  };
+  const onEnd=function(){ setTimeout(function(){ if(KB.on) kbClose(); },60); };
+  KB.handlers={onIn:onIn,onDone:onDone,onEnd:onEnd};
+  try{
+    api.onKeyboardInput&&api.onKeyboardInput(onIn);
+    api.onKeyboardConfirm&&api.onKeyboardConfirm(onDone);
+    api.onKeyboardComplete&&api.onKeyboardComplete(onEnd);
+    api.showKeyboard({ defaultValue:KB.text, maxLength:KB.max, multiple:false, confirmHold:false, confirmType:"done" });
+  }catch(e){ kbClose(); return false; }
+  return true;
+}
+function kbClose(){
+  const api=HOST.api, hd=KB.handlers;
+  KB.on=false; KB.handlers=null;
+  if(hd&&api){
+    try{ api.offKeyboardInput&&api.offKeyboardInput(hd.onIn); }catch(e){}
+    try{ api.offKeyboardConfirm&&api.offKeyboardConfirm(hd.onDone); }catch(e){}
+    try{ api.offKeyboardComplete&&api.offKeyboardComplete(hd.onEnd); }catch(e){}
+  }
+  try{ api&&api.hideKeyboard&&api.hideKeyboard({}); }catch(e){}
+}
+function drawKb(){
+  if(!KB.on) return;
+  ctx.save();
+  ctx.fillStyle="rgba(20,14,10,.46)"; ctx.fillRect(0,0,W,H);
+  const cw=Math.min(W-52,340), ch=112, cx=(W-cw)/2, cy=H*.20;
+  uiCard(cx,cy,cw,ch);
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="800 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
+  ctx.fillText(KB.tip,cx+cw/2,cy+24);
+
+  const t=KB.text||"";
+  const show=t||"（在这里打字）";
+  ctx.font="900 19px "+FONT;
+  const tw=ctx.measureText(show).width;
+  ctx.fillStyle=t?P.ink:"rgba(36,28,24,.28)";
+  ctx.fillText(show,cx+cw/2,cy+58);
+  /* 光标：跟在文字后面，闪一下让人知道在输入 */
+  if(t && Math.floor(Date.now()/420)%2===0){
+    const gx=cx+cw/2+tw/2+4;
+    ctx.fillStyle=P.orange; ctx.fillRect(gx,cy+58-13,2.4,26);
+  }
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
+  ctx.fillText("键盘右上角点「完成」保存 · 最多 "+KB.max+" 个字",cx+cw/2,cy+90);
+  ctx.restore();
+  HITS.length=0;   /* 输入层独占领点击，别让下面的按钮被点穿 */
 }
 
 function rankHeaders(){
@@ -6349,7 +6426,7 @@ function drawProfile(dt){
   HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
   ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
 
-  const cw=Math.min(W-40,400), ch=396, cx=(W-cw)/2, cy=Math.max(28,(H-ch)/2);
+  const cw=Math.min(W-40,400), ch=414, cx=(W-cw)/2, cy=Math.max(28,(H-ch)/2);
   uiCard(cx,cy,cw,ch);
 
   ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -6375,15 +6452,28 @@ function drawProfile(dt){
      开放数据域 getUserInfo 都一样），拿不到真实微信头像。所以这里直接走相册：
      点一下立刻弹出选图，用户在自己的相册里挑微信头像即可，不再空等 3 秒多。 */
   const bw=Math.min(cw-88,236), bh=38, bx=cx+(cw-bw)/2, by=ay+s+16;
-  uiBtn("选一张头像",bx,by,bw,bh,function(){ Sfx.step(); pickAvatar(); },true);
+  /* 微信端叠一个原生「用微信头像和昵称」授权按钮：小游戏只有它会弹微信资料授权，
+     canvas 里画不了，只能把原生按钮盖在同一位置（点了它才算用户主动授权）。 */
+  const wxBtn=!!(IS_WECHAT&&HOST.api&&typeof HOST.api.createUserInfoButton==="function");
+  if(wxBtn){
+    uiBtn("用微信头像和昵称",bx,by,bw,bh,function(){},true);
+    const sr=uiToScreen(bx-3,by-3,bw+6,bh+6);
+    placeProfBtn(sr.x,sr.y,sr.w,sr.h);
+  }else{
+    destroyProfBtn();
+    uiBtn("用微信头像",bx,by,bw,bh,function(){ Sfx.step(); grabWechatAvatar(); },true);
+  }
 
-  /* 提示：建议直接用微信头像 */
+  /* 相册兜底：微信对小游戏只回匿名资料时，用这一步换个真头像 */
   ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font="800 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.52)";
-  ctx.fillText("建议直接用你的微信头像，好友一眼认出",cx+cw/2,by+bh+16);
+  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+  const altTxt="或从相册选一张";
+  const atw=ctx.measureText(altTxt).width;
+  ctx.fillText(altTxt,cx+cw/2,by+bh+17);
+  HITS.push({x:cx+cw/2-atw/2-12,y:by+bh+5,w:atw+24,h:24,fn:function(){ Sfx.step(); pickAvatar(); }});
 
   /* 昵称 */
-  const ny=by+bh+40;
+  const ny=by+bh+46;
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
@@ -6436,6 +6526,12 @@ function destroyProfBtn(){
   if(!profBtn) return;
   try{ profBtn.destroy(); }catch(e){}
   profBtn=null; profBtnRect=null;
+}
+
+/* 逻辑画布坐标 → 屏幕 CSS 像素（原生按钮/输入框只认后者） */
+function uiToScreen(x,y,w,h){
+  const k=W?((SYS&&SYS.windowWidth?SYS.windowWidth:W)/W):1;
+  return { x:x*k, y:y*k, w:w*k, h:h*k };
 }
 
 function placeProfBtn(x,y,w,h){
@@ -6694,9 +6790,15 @@ function drawRankOnline(x,y,w,h,dt){
     ctx.fillText("第一次进来要等云函数醒来，最多 9 秒",x+w/2,y+h-15);
   }else if(Rank.state==="err"){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
-    ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-14);
+    ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-30);
+    /* 把真实原因摆出来：真机上截图就能定位，不用猜 */
+    const why=String(Rank.err||"").replace(/\s+/g," ").trim().slice(0,40);
+    if(why){
+      ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
+      ctx.fillText(why,x+w/2,y+h/2-8);
+    }
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
-    ctx.fillText(rankMode()==="http"?"点这里重试 · 检查榜单域名是否已加白名单":"点这里重试",x+w/2,y+h/2+12);
+    ctx.fillText(rankMode()==="http"?"点这里重试 · 检查榜单域名是否已加白名单":"点这里重试",x+w/2,y+h/2+18);
     HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); rankFetch(true); }});
   }else if(!Rank.list.length){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
@@ -6952,6 +7054,7 @@ function render(dt){
   else drawHome(dt);
 
   if(sh>.002) ctx.restore();
+  drawKb();          /* 昵称输入层压在最上面 */
 }
 
 /* ===================== 启动 ===================== */

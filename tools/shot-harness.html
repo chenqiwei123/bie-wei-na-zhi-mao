@@ -253,6 +253,13 @@ try{
             Rank.state = "loading"; Rank.list = []; Rank.myRank = 0; Rank.mine = null; Rank.gap = 0;
             window.rankFetch = function(){};
           }
+          /* 预览「连不上」的错误态：rerr=1（?rerr=xxx 可指定错误原因） */
+          if (q.get("rerr")){
+            Rank.state = "err"; Rank.list = []; Rank.myRank = 0; Rank.mine = null; Rank.gap = 0;
+            Rank.err = (q.get("rerr") === "1" || q.get("rerr") === "true")
+              ? "cloud.callFunction:fail request:fail timeout" : q.get("rerr");
+            window.rankFetch = function(){};
+          }
           /* 预览「我不在前 N 名」时的底部钉位行 */          var mrq = +(q.get("myrank") || 0);
           if (mrq > 0){
             var pinned = q.get("pinned") === "1", tries = 0;

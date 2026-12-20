@@ -136,7 +136,18 @@ async function secAvatarFileID(fileID) {
   return secRemember(key, v);
 }
 
+/* 出口统一兜底：云函数内部抛错时，callFunction 的 success 里拿到的是
+   {errCode,errMsg}，客户端原来只看 res.ok 就报"云函数返回异常"，真实原因全丢了。
+   这里一律转成 {ok:false,msg}，让客户端能把原因显示出来。 */
 exports.main = async (event) => {
+  try {
+    return await handle(event || {});
+  } catch (e) {
+    return { ok: false, msg: String((e && (e.errMsg || e.message)) || e).slice(0, 180) };
+  }
+};
+
+async function handle(event) {
   await ensure();
   const { OPENID } = cloud.getWXContext();
   const op = (event && event.op) || "list";
@@ -212,13 +223,24 @@ exports.main = async (event) => {
   const ckey = limit + "|" + OPENID;
   if (listCache.data && listCache.key === ckey && Date.now() - listCache.at < 8000) return listCache.data;
 
-  /* 一批并发：前 N 名 + 我自己 */
+  /* 只按 star 排序：多字段 orderBy 在没有复合索引时容易直接报错，
+     名次的先后在内存里按同一套 better() 规则重排，结果一致且不依赖索引。 */
   const [topRes, ownRes] = await Promise.all([
-    withRetry(() => db.collection(COL).orderBy("star", "desc").orderBy("sec", "asc").orderBy("score", "desc").limit(limit).get()),
+    withRetry(() => db.collection(COL).orderBy("star", "desc").limit(300).get()),
     withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get())
   ]);
 
-  const rows = (topRes.data || []).map((r) => ({
+  const all = (topRes.data || []).slice().sort((a, b) => {
+    const as = a.star || 0, bs = b.star || 0;
+    if (as !== bs) return bs - as;
+    const ax = a.sec || 0, bx = b.sec || 0;
+    if (ax && bx && ax !== bx) return ax - bx;
+    if (ax && !bx) return -1;
+    if (!ax && bx) return 1;
+    return (b.score || 0) - (a.score || 0);
+  });
+
+  const rows = all.slice(0, limit).map((r) => ({
     id: r.uid || r.openid || r._id,
     n: r.name || "神秘玩家",
     st: r.star || 0,        /* 星星 */
