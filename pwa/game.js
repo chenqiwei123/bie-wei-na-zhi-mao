@@ -5667,7 +5667,9 @@ function rankCloud(){
   return null;
 }
 function rankMode(){
-  if(rankCloud() && RANK_CFG.env) return "cloud";
+  /* 微信端优先走客户端直连云数据库（理由见 cloudDb 上方注释）。
+     集合没建好或权限没开时，rankFetchGo 会回落一次云函数。 */
+  if(rankCloud() && RANK_CFG.env) return "db";
   if(rankHttpBase()) return "http";
   if(rankOn()) return "lean";
   return "";
@@ -5688,6 +5690,26 @@ function rankWarm(){
       success:function(){ Rank.warmAt=Date.now(); },
       fail:function(){ rankWarmed=false; } });   /* 失败允许下次再叫，不锁死 */
   }catch(e){ rankWarmed=false; }
+}
+/* 微信云开发数据库直连。
+   为什么不再走云函数：免费额度下云函数超时只有 3 秒，而且这 3 秒连冷启动一起算。
+   Node 16 + wx-server-sdk 冷启动就要 1.5~3 秒，再叠加一次数据库往返，
+   必然超点被云端掐掉，报出来就是 "145 code exit unexpected"。
+   客户端直连没有冷启动，一次查询两百毫秒量级，超时按客户端算（15 秒）。
+   云函数只留给内容安全（msgSecCheck / imgSecCheck）用。 */
+const RANK_DB_COL="scores";
+function cloudDb(){
+  const c=rankCloud();
+  if(!c) return null;
+  try{
+    if(!cloudReady){ c.init({ env:RANK_CFG.env, traceUser:false }); cloudReady=true; }
+    return c.database();
+  }catch(e){ return null; }
+}
+function rankRowOf(r){
+  return { id:r.uid||r._openid, n:r.name||"神秘玩家", st:r.star||0, sec:r.sec||0,
+           s:r.score||0, f:r.fish||0, c:r.combo||0, a:r.avatar||"", t:r.at||0,
+           me:!!(save.uid&&r.uid===save.uid) };
 }
 function cloudCall(data,cb){
   const c=rankCloud();
@@ -6011,6 +6033,45 @@ function rankFetchGo(mode,attempt){
     try{ WX.setStorageSync("bfmcat_lasterr", JSON.stringify({t:Date.now(),mode:mode,msg:msg})); }catch(err){}
   }
 
+  if(mode==="db"){
+    const d=cloudDb();
+    if(!d){ fail(new Error("云数据库不可用")); return; }
+    d.collection(RANK_DB_COL).orderBy("star","desc").limit(100).get({
+      success:function(res){
+        const rows=((res&&res.data)||[]).map(rankRowOf).sort(function(a,b){
+          if(a.st!==b.st) return b.st-a.st;
+          const ax=a.sec||0, bx=b.sec||0;
+          if(ax&&bx&&ax!==bx) return ax-bx;
+          if(ax&&!bx) return -1;
+          if(!ax&&bx) return 1;
+          return (b.s||0)-(a.s||0);
+        }).slice(0,RANK_CFG.limit);
+        let myRank=0, mine=null, gap=0;
+        for(let i=0;i<rows.length;i++){
+          if(rows[i].me){
+            myRank=i+1;
+            mine={ n:rows[i].n, s:rows[i].s, st:rows[i].st, sec:rows[i].sec, c:rows[i].c, a:rows[i].a };
+            if(myRank>1){ const up=rows[0]; gap=Math.max(0,(up.st||0)-(rows[i].st||0)); mine.upName=up.n; }
+            break;
+          }
+        }
+        ok(rows,myRank,mine,gap);
+      },
+      fail:function(e){
+        /* 集合没建 / 权限没开：先把这一个请求封掉（否则旧定时器到点还会再报一次），
+           再回落一次云函数，至少能换回一条别的错误信息 */
+        if(closed) return;
+        closed=true; clearTimeout(timer);
+        if(attempt<1){ rankFetchGo("cloud",1); return; }
+        const msg=String((e&&(e.errMsg||e.message))||e||"读云数据库失败").slice(0,160);
+        Rank.err=msg;
+        Rank.state=Rank.list.length?"ok":"err";
+        Rank.stale=Rank.list.length>0;
+        try{ WX.setStorageSync("bfmcat_lasterr", JSON.stringify({t:Date.now(),mode:mode,msg:msg})); }catch(err){}
+      }
+    });
+    return;
+  }
   if(mode==="cloud"){
     cloudCall({ op:"list", limit:RANK_CFG.limit }, function(err,res){
       if(err||!res||!res.ok){ fail(new Error((err&&err.message)||(res&&res.msg)||"云函数返回异常")); return; }
@@ -6053,6 +6114,39 @@ function rankSubmit(force){
       Rank.lastRank=nr; Rank.myRank=nr;
     }
   };
+  if(mode==="db"){
+    const d=cloudDb();
+    const payload={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
+        star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo,
+        avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:""),
+        at:Date.now() };
+    if(!d){ done({}); return; }
+    const col=d.collection(RANK_DB_COL);
+    const quiet=function(){ done({}); };
+    col.where({ uid: save.uid }).limit(1).get({
+      success:function(res){
+        const cur=((res&&res.data)||[])[0];
+        if(!cur){
+          /* 第一次上榜：add 会由云开发自动补 _openid，配合"仅创建者可写"的权限 */
+          col.add({ data: payload, success:quiet, fail:quiet });
+          return;
+        }
+        /* 成绩只有更好才覆盖；昵称头像每次都同步，改名换头像能立刻上墙 */
+        const better=(payload.star!==(cur.star||0)) ? payload.star>(cur.star||0)
+              : ((payload.sec&&cur.sec&&payload.sec!==cur.sec) ? payload.sec<cur.sec
+              : (payload.score||0)>(cur.score||0));
+        const patch={ name:payload.name };
+        if(payload.avatar) patch.avatar=payload.avatar;
+        if(better){
+          patch.star=payload.star; patch.sec=payload.sec; patch.score=payload.score;
+          patch.fish=payload.fish; patch.combo=payload.combo; patch.at=payload.at;
+        }
+        col.doc(cur._id).update({ data:patch, success:quiet, fail:quiet });
+      },
+      fail:quiet
+    });
+    return;
+  }
   if(mode==="cloud"){
     cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
         score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:"") },
