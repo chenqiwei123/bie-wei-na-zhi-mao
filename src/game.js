@@ -3753,6 +3753,13 @@ function persist(){
    不同账号天然隔离，不需要把 openid 传到前端。 */
 const SAVE_DB_COL="saves";
 let cloudDocId="", cloudSaveT=0, cloudSaving=false;
+/* 存档集合没建好时同样进冷却，别每次启动都去撞一次 */
+let saveDbDead=0;
+function saveDbUsable(){ return Date.now()-(saveDbDead||0)>10*60*1000; }
+function saveDbMark(e){
+  const raw=String((e&&(e.errMsg||e.message))||e||"");
+  if(/collection|not exist|not found|-502005|PERMISSION_DENIED|-502003/i.test(raw)) saveDbDead=Date.now();
+}
 
 /* 进度打分：关卡优先，其次总星数。用来判断云端和本地谁更该保留 */
 function progressOf(s){
@@ -3763,7 +3770,7 @@ function progressOf(s){
 }
 function cloudSavePull(cb){
   const d=cloudDb();
-  if(!d){ if(cb) cb(false); return; }
+  if(!d||!saveDbUsable()){ if(cb) cb(false); return; }
   try{
     d.collection(SAVE_DB_COL).limit(1).get({
       success:function(res){
@@ -3789,7 +3796,7 @@ function cloudSavePull(cb){
         persistLocal();
         if(cb) cb(true);
       },
-      fail:function(){ if(cb) cb(false); }
+      fail:function(e){ saveDbMark(e); if(cb) cb(false); }
     });
   }catch(e){ if(cb) cb(false); }
 }
@@ -3801,21 +3808,22 @@ function cloudSaveSoon(){
 function cloudSavePush(){
   if(cloudSaving) return;
   const d=cloudDb();
-  if(!d) return;
+  if(!d||!saveDbUsable()) return;
   cloudSaving=true;
   const body={ data:JSON.stringify(save), at:Date.now(),
     lv:save.maxLevel||1, star:starSumOf(save), uid:save.uid||"",
     nick:save.nick||"", avatar:save.avatar||"" };
   const done=function(){ cloudSaving=false; };
+  const bad=function(e){ saveDbMark(e); cloudDocId=""; cloudSaving=false; };
   try{
     if(cloudDocId){
       d.collection(SAVE_DB_COL).doc(cloudDocId).update({ data:body,
         success:function(){ done(); },
-        fail:function(){ cloudDocId=""; done(); } });
+        fail:bad });
     }else{
       d.collection(SAVE_DB_COL).add({ data:body,
         success:function(r){ cloudDocId=(r&&r._id)||""; done(); },
-        fail:function(){ done(); } });
+        fail:bad });
     }
   }catch(e){ done(); }
 }
@@ -5762,21 +5770,12 @@ function rankMode(){
 }
 function rankModeOn(){ return !!rankMode(); }
 let cloudReady=false;
-/* 冷启动预热：进首页就叫一次云函数，把「函数实例苏醒 + 首次建集合」那几秒
-   提前消耗掉。玩家点排行榜时已经在跑，就不容易撞上超时。 */
-let rankWarmed=false;
-function rankWarm(){
-  if(rankWarmed||!IS_WECHAT) return;
-  const c=rankCloud();
-  if(!c||!RANK_CFG.env) return;
-  rankWarmed=true;
-  try{
-    if(!cloudReady){ c.init({ env:RANK_CFG.env, traceUser:false }); cloudReady=true; }
-    c.callFunction({ name:RANK_CFG.fn||"rank", data:{ op:"ping" },
-      success:function(){ Rank.warmAt=Date.now(); },
-      fail:function(){ rankWarmed=false; } });   /* 失败允许下次再叫，不锁死 */
-  }catch(e){ rankWarmed=false; }
-}
+/* 不再主动预热云函数。
+   排行榜读写已经全走客户端直连云数据库，云函数只剩下两个按需用途：
+   直连失败时的回落、以及昵称头像的后台异步复核，两者都失败静默。
+   以前 boot 里要 ping 一次，等于每次启动都白跑一趟注定超 3 秒的云函数，
+   控制台每次都刷一条 145 红字，纯属自找。 */
+
 /* 微信云开发数据库直连。
    为什么不再走云函数：免费额度下云函数超时只有 3 秒，而且这 3 秒连冷启动一起算。
    Node 16 + wx-server-sdk 冷启动就要 1.5~3 秒，再叠加一次数据库往返，
@@ -5784,6 +5783,16 @@ function rankWarm(){
    客户端直连没有冷启动，一次查询两百毫秒量级，超时按客户端算（15 秒）。
    云函数只留给内容安全（msgSecCheck / imgSecCheck）用。 */
 const RANK_DB_COL="scores";
+/* 集合没建好 / 权限没开时，云开发会在控制台刷一条 database 报错。
+   这类错误不是"每次都会变好"，所以记一个冷却期：判定库不可用后
+   10 分钟内的读写直接跳过，不反复去撞，也就不会反复刷红字。 */
+let rankDbDead=0;
+function rankDbUsable(){ return Date.now()-(rankDbDead||0)>10*60*1000; }
+function rankDbMark(e){
+  const raw=String((e&&(e.errMsg||e.message))||e||"");
+  if(/collection|not exist|not found|-502005|PERMISSION_DENIED|-502003/i.test(raw)) rankDbDead=Date.now();
+  return raw;
+}
 function cloudDb(){
   const c=rankCloud();
   if(!c) return null;
@@ -6155,16 +6164,18 @@ function rankFetchGo(mode,attempt){
         ok(rows,myRank,mine,gap);
       },
       fail:function(e){
-        /* 集合没建 / 权限没开：先把这一个请求封掉（否则旧定时器到点还会再报一次），
-           再回落一次云函数，至少能换回一条别的错误信息 */
+        /* 集合没建 / 权限没开：把原因直接上屏，不再回落云函数。
+           云函数只有 3 秒预算，回落必然再超一次，除了多刷一条红字什么也换不回来。 */
         if(closed) return;
         closed=true; clearTimeout(timer);
-        if(attempt<1){ rankFetchGo("cloud",1); return; }
-        const msg=String((e&&(e.errMsg||e.message))||e||"读云数据库失败").slice(0,160);
+        const raw=rankDbMark(e);
+        const msg=(!rankDbUsable()&&/collection|not exist|not found|-502005|PERMISSION|-502003/i.test(raw))
+          ? "成绩库还没建好（scores 集合），去云开发控制台建一下"
+          : (raw||"读云数据库失败").slice(0,160);
         Rank.err=msg;
         Rank.state=Rank.list.length?"ok":"err";
         Rank.stale=Rank.list.length>0;
-        try{ WX.setStorageSync("bfmcat_lasterr", JSON.stringify({t:Date.now(),mode:mode,msg:msg})); }catch(err){}
+        try{ WX.setStorageSync("bfmcat_lasterr", JSON.stringify({t:Date.now(),mode:mode,msg:raw})); }catch(err){}
       }
     });
     return;
@@ -6217,15 +6228,16 @@ function rankSubmit(force){
         star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo,
         avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:""),
         at:Date.now() };
-    if(!d){ done({}); return; }
+    if(!d||!rankDbUsable()){ done({}); return; }
     const col=d.collection(RANK_DB_COL);
     const quiet=function(){ done({}); };
+    const dbFail=function(e){ rankDbMark(e); done({}); };
     col.where({ uid: save.uid }).limit(1).get({
       success:function(res){
         const cur=((res&&res.data)||[])[0];
         if(!cur){
           /* 第一次上榜：add 会由云开发自动补 _openid，配合"仅创建者可写"的权限 */
-          col.add({ data: payload, success:quiet, fail:quiet });
+          col.add({ data: payload, success:quiet, fail:dbFail });
           return;
         }
         /* 成绩只有更好才覆盖；昵称头像每次都同步，改名换头像能立刻上墙 */
@@ -6238,9 +6250,9 @@ function rankSubmit(force){
           patch.star=payload.star; patch.sec=payload.sec; patch.score=payload.score;
           patch.fish=payload.fish; patch.combo=payload.combo; patch.at=payload.at;
         }
-        col.doc(cur._id).update({ data:patch, success:quiet, fail:quiet });
+        col.doc(cur._id).update({ data:patch, success:quiet, fail:dbFail });
       },
-      fail:quiet
+      fail:dbFail
     });
     return;
   }
@@ -7116,7 +7128,7 @@ function drawRankOnline(x,y,w,h,dt){
       for(let i=0;i<lines.length;i++) ctx.fillText(lines[i],x+w/2,y+h/2-14+i*13);
     }
     ctx.font="700 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.40)";
-    ctx.fillText(rankMode()==="http"?"点这里重试 · 检查榜单域名是否已加白名单":"点这里重试",x+w/2,y+h/2+18);
+    ctx.fillText(rankMode()==="http"?"点这里重试 · 检查榜单域名是否已加白名单":"点这里重试 · 集合建好就自动恢复",x+w/2,y+h/2+18);
     HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); rankFetch(true); }});
   }else if(!Rank.list.length){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
@@ -7379,7 +7391,6 @@ function render(dt){
 function boot(){
   loadSave();
   rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
-  rankWarm();      /* 顺手把云函数叫醒（ping 立刻回），别等玩家点排行榜才冷启动 */
   rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
   /* 云端存档：换手机或清缓存后，把进度拉回来。延迟 600ms，先让首屏出来再拉，
      拉到且比本地新才覆盖（本地没存档时一律采纳）。 */
