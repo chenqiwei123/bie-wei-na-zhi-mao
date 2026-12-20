@@ -5674,6 +5674,21 @@ function rankMode(){
 }
 function rankModeOn(){ return !!rankMode(); }
 let cloudReady=false;
+/* 冷启动预热：进首页就叫一次云函数，把「函数实例苏醒 + 首次建集合」那几秒
+   提前消耗掉。玩家点排行榜时已经在跑，就不容易撞上超时。 */
+let rankWarmed=false;
+function rankWarm(){
+  if(rankWarmed||!IS_WECHAT) return;
+  const c=rankCloud();
+  if(!c||!RANK_CFG.env) return;
+  rankWarmed=true;
+  try{
+    if(!cloudReady){ c.init({ env:RANK_CFG.env, traceUser:false }); cloudReady=true; }
+    c.callFunction({ name:RANK_CFG.fn||"rank", data:{ op:"ping" },
+      success:function(){ Rank.warmAt=Date.now(); },
+      fail:function(){ rankWarmed=false; } });   /* 失败允许下次再叫，不锁死 */
+  }catch(e){ rankWarmed=false; }
+}
 function cloudCall(data,cb){
   const c=rankCloud();
   if(!c){ cb(new Error("微信云开发不可用"),null); return; }
@@ -5960,18 +5975,24 @@ function rankFetch(force){
   rankFetchGo(mode,0);
 }
 
-/* 6 秒超时 + 失败自动重试一次：云函数冷启动慢的时候不再干等 */
+/* 15 秒超时：真机 4G 下云函数冷启动 + 4~5 次数据库查询，9 秒经常不够，
+   一到点就报"请求超时"，看着像服务挂了，其实云端还在算。
+   超时只把界面切成"慢"，不封死请求——晚到的结果照样上屏。 */
 function rankFetchGo(mode,attempt){
   Rank.state="loading"; Rank.err=""; Rank.loadingAt=Date.now();
-  let closed=false;
-  /* 注意：这里不能再先置 closed 再调 fail —— fail 开头的 if(closed) return 会把超时吞掉，
-     状态就永远停在 loading（切到全服榜一直转圈就是这个原因） */
-  /* 9 秒超时 + 失败自动重试一次：云函数冷启动（首次还要建集合）常常 5~8 秒，
-     卡在 6 秒会白等一轮重试，比直接多等 3 秒还慢 */
-  const timer=setTimeout(function(){ if(closed) return; fail(new Error("请求超时")); },9000);
+  let closed=false;        /* 已经有最终结果（成功或明确失败） */
+  let timedOut=false;      /* 只是慢了，还在等 */
+  const timer=setTimeout(function(){
+    if(closed) return;
+    timedOut=true;
+    Rank.err="云端还在算（超过 15 秒）· 点这里再催一次";
+    Rank.state=Rank.list.length?"ok":"err";
+    Rank.stale=Rank.list.length>0;
+    Rank.loadingAt=0;      /* 立刻允许重试，不用再等节流 */
+  },15000);
 
   function ok(list,rank,mine,gap){
-    if(closed) return; closed=true; clearTimeout(timer);
+    if(closed) return; closed=true; clearTimeout(timer); timedOut=false;
     Rank.list=rankMapRows(list);
     Rank.myRank=+rank||0; Rank.mine=mine||null; Rank.gap=+gap||0;
     Rank.state="ok"; Rank.at=Date.now(); Rank.cachedAt=0; Rank.stale=false;
@@ -6880,7 +6901,7 @@ function drawRankOnline(x,y,w,h,dt){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.50)";
     ctx.fillText("正在连服务器…",x+w/2,y+h-32);
     ctx.font="700 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
-    ctx.fillText("第一次进来要等云函数醒来，最多 9 秒",x+w/2,y+h-15);
+    ctx.fillText("第一次进来要等云函数醒来，最多 15 秒",x+w/2,y+h-15);
   }else if(Rank.state==="err"){
     ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.85)";
     ctx.fillText("没连上成绩服务器",x+w/2,y+h/2-30);
@@ -7165,6 +7186,7 @@ function render(dt){
 function boot(){
   loadSave();
   rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
+  rankWarm();      /* 顺手把云函数叫醒（ping 立刻回），别等玩家点排行榜才冷启动 */
   rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
   layout();
   if (PLATFORM === "web") webRelayout(true);

@@ -148,9 +148,17 @@ exports.main = async (event) => {
 };
 
 async function handle(event) {
+  const op = (event && event.op) || "list";
+
+  /* 预热：客户端在首页就会悄悄叫一次，把冷启动 + 首次建集合的时间提前用掉，
+     等玩家真点进排行榜时函数已经在跑。所以这里不等 ensure()，立刻回包。 */
+  if (op === "ping") {
+    ensure().catch(function () {});
+    return { ok: true, pong: 1, ready: ready, at: Date.now() };
+  }
+
   await ensure();
   const { OPENID } = cloud.getWXContext();
-  const op = (event && event.op) || "list";
 
   /* 文本内容安全：昵称保存前先查一次 */
   if (op === "secText") {
