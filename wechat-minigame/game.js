@@ -6414,6 +6414,7 @@ function openProfile(from){
   profileFrom=from||"home";
   Scene="profile";
   Sfx.openPanel();
+  silentWxProfile();      /* 授权过的话先把微信昵称头像填上 */
 }
 function closeProfile(toRank){
   persist();
@@ -6426,7 +6427,7 @@ function drawProfile(dt){
   HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
   ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
 
-  const cw=Math.min(W-40,400), ch=414, cx=(W-cw)/2, cy=Math.max(28,(H-ch)/2);
+  const cw=Math.min(W-40,400), ch=460, cx=(W-cw)/2, cy=Math.max(24,(H-ch)/2);
   uiCard(cx,cy,cw,ch);
 
   ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -6464,16 +6465,31 @@ function drawProfile(dt){
     uiBtn("用微信头像",bx,by,bw,bh,function(){ Sfx.step(); grabWechatAvatar(); },true);
   }
 
-  /* 相册兜底：微信对小游戏只回匿名资料时，用这一步换个真头像 */
+  /* 相册兜底：微信不给授权时，用这一步换个真头像 */
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
   const altTxt="或从相册选一张";
   const atw=ctx.measureText(altTxt).width;
-  ctx.fillText(altTxt,cx+cw/2,by+bh+17);
+  ctx.fillText(altTxt,cx+cw/2,by+bh+13);
   HITS.push({x:cx+cw/2-atw/2-12,y:by+bh+5,w:atw+24,h:24,fn:function(){ Sfx.step(); pickAvatar(); }});
 
+  /* 预设头像一排：不碰任何权限也一定能换头像，微信不授权时这就是主路径 */
+  const ps=Math.min(32,Math.floor((cw-70)/8)), pgap=7;
+  const ptotal=PRESETS.length*ps+(PRESETS.length-1)*pgap;
+  const px0=cx+(cw-ptotal)/2, py0=by+bh+24;
+  for(let i=0;i<PRESETS.length;i++){
+    const ix=px0+i*(ps+pgap);
+    drawPresetAvatar(i,ix,py0,ps);
+    const cur=presetId(save.avatar)===i;
+    if(cur){
+      ctx.save(); ctx.beginPath(); ctx.arc(ix+ps/2,py0+ps/2,ps/2+2.5,0,TAU);
+      ctx.lineWidth=3; ctx.strokeStyle=P.orange; ctx.stroke(); ctx.restore();
+    }
+    HITS.push({x:ix-3,y:py0-3,w:ps+6,h:ps+6,fn:(function(k){ return function(){ Sfx.step(); setPresetAvatar(k); }; })(i)});
+  }
+
   /* 昵称 */
-  const ny=by+bh+46;
+  const ny=by+bh+84;
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
@@ -6550,18 +6566,94 @@ function placeProfBtn(x,y,w,h){
       const anon=!u||/微信用户/.test(String(u.nickName||""))||!u.avatarUrl;
       destroyProfBtn();
       if(anon){
-        toast("微信只对小程序开放真实头像，小游戏从相册选一张",3);
-        setTimeout(function(){ pickAvatar(); },700);
+        /* 微信只给匿名资料时别再空转：直接把改名键盘打开，头像走预设/相册 */
+        toast("微信没给真实资料，自己起个名字吧",3);
+        setTimeout(function(){ rankRename(); },650);
         return;
       }
-      secNick(u.nickName,function(pass,out){
-        if(!pass){ toast("这个昵称通不过内容检查，自己起一个吧",2.6); return; }
-        save.nick=out||u.nickName; save.nickSet=1; persist();
-      });
-      Sfx.coin(); toast("已用上微信头像和昵称");
-      takeWechatAvatar(u.avatarUrl);
+      applyWxProfile(u);
     });
   }catch(e){ destroyProfBtn(); }
+}
+
+/* ===== 读微信昵称头像（官方小游戏流程） =====
+   官方文档：小游戏不受 2021 年小程序匿名化调整影响，仍可拿真实资料：
+     · 已授权 → wx.getUserInfo 直接取
+     · 未授权 → 只能用 wx.createUserInfoButton 原生按钮，用户主动点
+   两者都要求用户先同意《用户隐私保护指引》；基础库 2.32.3+ 可用
+   wx.requirePrivacyAuthorize 主动触发，否则由微信在点按钮时自行弹。
+   回调 {ok:true,nick,avatar} 或 {ok:false,why,msg}，why 用来决定下一步提示。 */
+function wxProfileFlow(api,cb){
+  const done=function(r){ try{ cb(r); }catch(e){} };
+  if(!api) return done({ok:false,why:"noapi",msg:"当前环境没有微信接口"});
+  const readSelf=function(){
+    if(typeof api.getUserInfo!=="function") return done({ok:false,why:"noapi",msg:"基础库没有 getUserInfo"});
+    api.getUserInfo({
+      success:function(r){
+        const u=(r&&(r.userInfo||r))||null;
+        const nick=String((u&&u.nickName)||"");
+        if(!nick||/^微信用户/.test(nick)) return done({ok:false,why:"anon",msg:"微信只回了匿名资料"});
+        done({ok:true,nick:nick,avatar:String(u.avatarUrl||"")});
+      },
+      fail:function(e){ done({ok:false,why:"deny",msg:String((e&&e.errMsg)||"没拿到授权")}); }
+    });
+  };
+  const askBtn=function(){
+    if(typeof api.createUserInfoButton!=="function") return done({ok:false,why:"nobtn",msg:"基础库没有授权按钮"});
+    done({ok:false,why:"needbtn",msg:"需要点一下授权按钮"});
+  };
+  const gate=function(){
+    if(typeof api.getSetting!=="function") return askBtn();
+    api.getSetting({
+      success:function(s){ (s&&s.authSetting&&s.authSetting["scope.userInfo"]===true)?readSelf():askBtn(); },
+      fail:function(){ askBtn(); }
+    });
+  };
+  if(typeof api.requirePrivacyAuthorize==="function"){
+    api.requirePrivacyAuthorize({
+      success:function(){ gate(); },
+      fail:function(e){ done({ok:false,why:"privacy",msg:String((e&&e.errMsg)||"没有同意隐私保护指引")}); }
+    });
+    return;
+  }
+  gate();
+}
+
+/* 把微信资料落到存档：昵称过内容检查，头像下载压缩后落盘 */
+function applyWxProfile(u,silent){
+  const nick=String((u&&u.nickName)||"");
+  const av=String((u&&u.avatarUrl)||"");
+  if(!nick) return;
+  secNick(nick,function(pass,out){
+    if(!pass){
+      if(!silent) toast("微信昵称通不过内容检查，自己起一个吧",2.8);
+      return;
+    }
+    save.nick=out||nick; save.nickSet=1; persist();
+    if(av){ save.avatar=""; save.avatarPath=""; takeWechatAvatar(av); }
+    rankSubmit(true); rankFetch(true);
+    if(!silent) toast("已用上微信头像和昵称");
+  });
+}
+
+/* 进资料面板时悄悄读一次：已经授权过的老玩家不用再点按钮 */
+function silentWxProfile(){
+  const api=HOST.api;
+  if(!IS_WECHAT||!api||typeof api.getSetting!=="function"||typeof api.getUserInfo!=="function") return;
+  api.getSetting({
+    success:function(s){
+      if(!(s&&s.authSetting&&s.authSetting["scope.userInfo"]===true)) return;
+      api.getUserInfo({
+        success:function(r){
+          const u=(r&&(r.userInfo||r))||null;
+          const nick=String((u&&u.nickName)||"");
+          if(!nick||/^微信用户/.test(nick)) return;
+          if(save.nickSet) return;      /* 自己改过名字就不覆盖 */
+          applyWxProfile(u,true);
+        }
+      });
+    }
+  });
 }
 
 /* 微信头像 URL → 本地临时图 → 压缩 → 落盘 → 上云 */
