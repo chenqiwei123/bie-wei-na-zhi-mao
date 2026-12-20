@@ -18,6 +18,23 @@ let friends = []        // 好友行（含自己）
 let own = null          // 自己的行
 let avatars = {}        // avatarUrl -> Image | 'loading'
 
+/* 开放数据域的画布上下文是精简实现，setLineDash 不保证存在
+   （3.18.2 的 WAGameSubContext 里就不是函数，直接调会 TypeError，
+   抛在绘制中途还会把 save 的栈打乱，整块榜的样式就跟着错乱）。
+   统一走这个壳：有就设虚线，没有就安静用实线。 */
+function dash(seg) {
+  try { if (typeof ctx.setLineDash === 'function') ctx.setLineDash(seg || []) } catch (e) {}
+}
+/* 同理，ellipse 也不保证有，用椭圆弧近似兜一下 */
+function oval(cx, cy, rx, ry) {
+  if (typeof ctx.ellipse === 'function') { ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); return }
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.scale(1, ry / rx)
+  ctx.arc(0, 0, rx, 0, Math.PI * 2)
+  ctx.restore()
+}
+
 wx.onMessage(function (msg) {
   if (!msg) return
   if (msg.type === 'selfavatar') { grabSelfAvatar(msg.size || 96); return }
@@ -54,7 +71,20 @@ function meRow() {
 function load() {
   const keys = view.keys
   let wait = 2
-  const done = function () { wait--; if (wait <= 0) { merge(); draw() } }
+  const done = function () {
+    wait--
+    if (wait > 0) return
+    try { merge(); draw() } catch (e) {
+      /* 开放数据域的画布接口是精简实现，个别 API 缺失会抛在绘制中途；
+         兜住之后至少给一句话，而不是留一块空白让人以为榜坏了 */
+      try { console.warn('friend-rank draw failed:', e && (e.message || e)) } catch (e2) {}
+      try {
+        ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0)
+        ctx.clearRect(0, 0, view.w, view.h)
+        drawText('好友榜没画出来，回小院再进一次', view.w / 2, view.h / 2, 12, 'rgba(36,28,24,.55)', 'center', '800')
+      } catch (e3) {}
+    }
+  }
   const fail = function () { done() }
 
   // 好友
@@ -183,9 +213,9 @@ function draw() {
     const sepY = usedBottom + 9
     ctx.save()
     ctx.strokeStyle = 'rgba(36,28,24,.16)'; ctx.lineWidth = 1.5
-    if (ctx.setLineDash) ctx.setLineDash([5, 5])
+    dash([5, 5])
     ctx.beginPath(); ctx.moveTo(pad + 2, sepY); ctx.lineTo(w - pad - 2, sepY); ctx.stroke()
-    if (ctx.setLineDash) ctx.setLineDash([])
+    dash([])
     ctx.restore()
     drawRow(list[meInfo.rank - 1], meInfo.rank - 1, sepY + 7)
     usedBottom = sepY + 7 + rowH
@@ -206,9 +236,9 @@ function draw() {
     ctx.beginPath()
     roundRect(ctx, bx, by, bw, bh, 14)
     ctx.fillStyle = 'rgba(232,118,60,.06)'; ctx.fill()
-    ctx.setLineDash([6, 5])
+    dash([6, 5])
     ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(232,118,60,.42)'; ctx.stroke()
-    ctx.setLineDash([])
+    dash([])
     ctx.restore()
     const cy0 = by + bh / 2
     drawText('好友还不多，榜有点冷清', w / 2, cy0 - 18, 12.5, 'rgba(232,118,60,1)', 'center', '900')
@@ -222,9 +252,9 @@ function draw() {
       ctx.save()
       ctx.beginPath()
       roundRect(ctx, bx, sy, bw, 44, 12)
-      ctx.setLineDash([5, 5])
+      dash([5, 5])
       ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(36,28,24,.11)'; ctx.stroke()
-      ctx.setLineDash([])
+      dash([])
       ctx.restore()
       drawText('空位 · 等好友来', w / 2, sy + 23, 10, 'rgba(36,28,24,.24)', 'center', '700')
       sy += 52
@@ -343,7 +373,7 @@ function drawPreset(id,x,y,s){
   ctx.fillStyle=p.fur
   ctx.beginPath(); ctx.moveTo(cx-r*.68,cy-r*.24); ctx.lineTo(cx-r*.46,cy-r*.92); ctx.lineTo(cx-r*.12,cy-r*.46); ctx.closePath(); ctx.fill()
   ctx.beginPath(); ctx.moveTo(cx+r*.68,cy-r*.24); ctx.lineTo(cx+r*.46,cy-r*.92); ctx.lineTo(cx+r*.12,cy-r*.46); ctx.closePath(); ctx.fill()
-  ctx.beginPath(); ctx.ellipse(cx,cy+r*.16,r*.66,r*.58,0,0,Math.PI*2); ctx.fill()
+  ctx.beginPath(); oval(cx,cy+r*.16,r*.66,r*.58); ctx.fill()
   ctx.strokeStyle=p.eye; ctx.fillStyle=p.eye; ctx.lineWidth=Math.max(1.2,s*.045); ctx.lineCap='round'
   const ey=cy+r*.02, ex=r*.30
   for(let d=-1;d<=1;d+=2){
