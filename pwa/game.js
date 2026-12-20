@@ -934,6 +934,87 @@ function drawHomeWater(dt){
   }
 }
 
+/* 首页这一侧的岸：猫脚下得有地。以前它悬在水面上方四十来像素，看着像踩着水走 */
+function drawHomeBank(){
+  const cs=L.cs, fy=catGround(), wy=gnd();
+  const top=fy+3*cs, bot=wy+9*cs;
+  if(bot<top+6*cs) return;
+  ctx.save();
+  ctx.lineJoin="round";
+  ctx.beginPath();
+  ctx.moveTo(-4,bot-2*cs);
+  ctx.lineTo(-4,top+1.5*cs);
+  ctx.quadraticCurveTo(W*.26,top+2.6*cs,W*.52,top+1.6*cs);
+  ctx.quadraticCurveTo(W*.78,top+2.4*cs,W+4,top+3.4*cs);
+  ctx.lineTo(W+4,bot+1*cs);
+  ctx.quadraticCurveTo(W*.62,bot-1.8*cs,-4,bot-2*cs);
+  ctx.closePath();
+  const g=ctx.createLinearGradient(0,top,0,bot);
+  g.addColorStop(0,"#EBD3A4"); g.addColorStop(.45,"#DBBD8B"); g.addColorStop(1,"#A78759");
+  ctx.fillStyle=g; ctx.fill();
+
+  /* 草皮只在猫脚下铺一段。右端收成尖，直接切一刀会像拿剪刀裁过 */
+  ctx.beginPath();
+  ctx.moveTo(-4,top+3.2*cs);
+  ctx.bezierCurveTo(W*.12,top+4.8*cs,W*.30,top+4.4*cs,W*.452,top+7.4*cs);
+  ctx.bezierCurveTo(W*.30,top+9.8*cs,W*.10,top+9.2*cs,-4,top+7.8*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(147,174,108,.94)"; ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(W*.858,top+4.6*cs);
+  ctx.bezierCurveTo(W*.91,top+6*cs,W*.96,top+5.6*cs,W+4,top+5.2*cs);
+  ctx.lineTo(W+4,top+9.4*cs);
+  ctx.bezierCurveTo(W*.95,top+9.8*cs,W*.90,top+9.4*cs,W*.862,top+8.2*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(130,162,92,.92)"; ctx.fill();
+
+  /* 沙纹，破掉平涂 */
+  ctx.strokeStyle="rgba(255,248,226,.32)"; ctx.lineWidth=1.6*cs; ctx.lineCap="round";
+  for(const q of [[.50,.16,.20],[.58,.26,.16],[.70,.15,.18]]){
+    const x0=W*q[0], y0=top+q[1]*26*cs, ww=W*q[2];
+    ctx.beginPath();
+    ctx.moveTo(x0,y0);
+    ctx.quadraticCurveTo(x0+ww*.5,y0+2.2*cs,x0+ww,y0-.5*cs);
+    ctx.stroke();
+  }
+
+  /* 湿沙 + 水线那道亮边 */
+  ctx.beginPath();
+  ctx.moveTo(-4,bot-2*cs);
+  ctx.quadraticCurveTo(W*.62,bot-1.8*cs,W+4,bot+1*cs);
+  ctx.lineTo(W+4,bot-6*cs);
+  ctx.quadraticCurveTo(W*.62,bot-8*cs,-4,bot-8*cs);
+  ctx.closePath();
+  ctx.fillStyle="rgba(98,122,106,.22)"; ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-4,bot-2.2*cs);
+  ctx.quadraticCurveTo(W*.62,bot-2*cs,W+4,bot+.8*cs);
+  ctx.lineWidth=2.4*cs; ctx.strokeStyle="rgba(244,254,249,.56)"; ctx.stroke();
+
+  /* 草丛与石头：只放在猫让出来的右半边 */
+  const tuft=(bx,by,h,lean,wd)=>{
+    ctx.strokeStyle=wd?"rgba(74,102,50,.94)":"rgba(96,126,62,.88)";
+    ctx.lineWidth=2.3*cs; ctx.lineCap="round";
+    ctx.beginPath();
+    for(let i=-2;i<=2;i++){
+      const ox=i*2.1*cs, hh=h*(1-Math.abs(i)*.13);
+      ctx.moveTo(bx+ox,by);
+      ctx.quadraticCurveTo(bx+ox+lean*2.6*cs,by-hh*.66,bx+ox+lean*hh*.44,by-hh);
+    }
+    ctx.stroke();
+  };
+  tuft(W*.700,top+8.4*cs,12*cs,-1,0);
+  tuft(W*.905,top+9.4*cs,15*cs,1,1);
+  tuft(W*.960,top+9*cs,9*cs,-1,0);
+  ctx.beginPath();
+  ellipse(ctx,W*.822,bot-6*cs,8.6*cs,5.2*cs,-.16);
+  ctx.fillStyle="#A2927C"; ctx.fill();
+  ctx.beginPath();
+  ellipse(ctx,W*.818,bot-8.2*cs,6*cs,3*cs,-.2);
+  ctx.fillStyle="rgba(206,196,180,.78)"; ctx.fill();
+  ctx.restore();
+}
+
 function drawDeco(){
   const cs=L.cs;
   for(const it of Game.deco){
@@ -3859,6 +3940,7 @@ function onTap(x,y){
 function drawHome(dt){
   ctx.fillStyle="#FDF6E8"; ctx.fillRect(0,0,W,H);
   drawHomeWater(dt);
+  drawHomeBank();          /* 猫脚下的岸，得压在水面之上 */
   drawDeco();
   drawCatScene(dt);
   drawHomeActFX();
