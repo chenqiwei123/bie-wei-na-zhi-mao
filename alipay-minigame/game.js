@@ -53,6 +53,12 @@ const WX = (function(){
     return { windowWidth:375, windowHeight:812, pixelRatio:2 };
   };
 
+  /* 右上角胶囊按钮的位置：只在真机/基础库有，开发者工具里通常拿不到 */
+  F.getMenuButtonBoundingClientRect = function(){
+    try { if (typeof api.getMenuButtonBoundingClientRect === "function") return api.getMenuButtonBoundingClientRect(); } catch(e){}
+    return null;
+  };
+
   F.onTouchStart = function(cb){
     if (typeof api.onTouchStart === "function"){ try { api.onTouchStart(cb); return; } catch(e){} }
     if (typeof api.onTouchMove === "function"){ try { api.onTouchStart = cb; } catch(e){} }
@@ -146,6 +152,31 @@ let ctx = cv ? cv.getContext("2d") : null;
 let W = SYS.windowWidth, H = SYS.windowHeight, DPR = Math.min(SYS.pixelRatio || 1, 2.5);
 /* 逻辑坐标 → 物理像素的缩放：大窗口下会小于 DPR，用来放大 UI */
 let UISCALE = DPR;
+
+/* 真机安全区：小游戏没有导航栏，但右上角有微信胶囊按钮（挡住点击），
+   iPhone 还有刘海和底部横条。开发者工具不模拟这些（safeArea.top=0），
+   所以下面这组坐标只在通勤机（top>0）时启用，模拟器里的布局一个像素都不动。 */
+const SAFE = (function(){
+  var top = 0, bot = 0, menuB = 0;
+  try {
+    var sa = SYS && SYS.safeArea;
+    if (sa){ top = sa.top || 0; if (typeof sa.bottom === "number") bot = Math.max(0, (SYS.windowHeight || H) - sa.bottom); }
+  } catch(e){}
+  try {
+    var r = (WX && WX.getMenuButtonBoundingClientRect) ? WX.getMenuButtonBoundingClientRect() : null;
+    if (r && r.bottom) menuB = r.bottom;
+  } catch(e){}
+  if (!bot && top > 0) bot = 20;                 /* 拿不到底部横条时保守留 20 */
+  return { top:top, bottom:bot, menuB: menuB || (top > 0 ? top + 32 : 0) };
+})();
+const SAFE_ON  = SAFE.top > 0;
+const HUD_Y    = SAFE_ON ? SAFE.top + 4 : 12;    /* 左上第一行 */
+const HUD_Y2   = SAFE_ON ? HUD_Y + 38 : 50;      /* 左上第二行 */
+const TY       = SAFE_ON ? HUD_Y2 + 38 : 88;     /* 倒计时进度条 */
+const BONES_X  = SAFE_ON ? 116 : W - 92;         /* 鱼骨：真机挪到第二行右侧，避开胶囊 */
+const BONES_Y  = SAFE_ON ? HUD_Y2 : 12;
+const BONES_H  = SAFE_ON ? 30 : 32;
+const BOT      = SAFE.bottom;                    /* 底部横条留白 */
 
 const TAU = Math.PI * 2;
 const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
@@ -913,7 +944,7 @@ function drawPond(dt){
   ctx.globalAlpha=.17; ctx.fillStyle=P.ink;
   ctx.font="900 "+clamp(W*.026,10,15)+"px "+FONT;
   ctx.textAlign="right"; ctx.textBaseline="middle";
-  ctx.fillText("不许抢我的鱼 · 水面抢鱼",W-12,H-12);
+  ctx.fillText("不许抢我的鱼 · 水面抢鱼",W-12,H-12-BOT);
   ctx.restore();
 }
 
@@ -4169,7 +4200,7 @@ function drawHome(dt){
   const ts=Math.min(W*.155,port?62:58);
   const onHome=(Scene==="home");
   /* 竖屏把标题、按钮整块往上收，给猫和池塘留出完整的一段 */
-  const titleY=port?H*.108:H*.128;
+  const titleY=port?(SAFE_ON?Math.max(H*.108,SAFE.top+72):H*.108):H*.128;
   /* 只有在首页才画标题：地图 / 怎么玩 / 衣柜 / 排行榜是叠在首页上的面板，标题会被卡片切断 */
   if(onHome){
     const tts=sticker("不许抢我的鱼",cx,titleY,ts,P.orange,W*.88);
@@ -4181,21 +4212,24 @@ function drawHome(dt){
     ctx.restore();
   }
 
-  // 声音开关
+  // 声音开关（真机挪到左上角，否则被微信右上角胶囊按钮整个盖住、点不到）
   const son=!save.muted;
-  if(onHome) HITS.push({x:W-88,y:14,w:74,h:30,fn:function(){
+  const SBX=SAFE_ON?12:W-88, SBY=SAFE_ON?HUD_Y:14;
+  if(onHome) HITS.push({x:SBX,y:SBY,w:74,h:30,fn:function(){
     save.muted=!save.muted; persist(); Sfx.setMuted(!!save.muted);
     if(!save.muted) Sfx.pop();
     toast(save.muted?"声音已关":"声音已开");
   }});
+  if(onHome){
   ctx.save();
-  ctx.beginPath(); rr(ctx,W-88,14,74,30,15);
+  ctx.beginPath(); rr(ctx,SBX,SBY,74,30,15);
   ctx.fillStyle="rgba(255,251,242,.92)"; ctx.fill();
   ctx.lineWidth=2.4; ctx.strokeStyle=P.ink; ctx.stroke();
   ctx.font="800 12px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.fillStyle=P.ink;
-  ctx.fillText(son?"声音 ON":"声音 OFF",W-51,30);
+  ctx.fillText(son?"声音 ON":"声音 OFF",SBX+37,SBY+16);
   ctx.restore();
+  }
 
   const r=saveRecText();
   const bw=UI.btnW, bh=clamp(H*(port?.058:.062),42,56), gap=port?12:16;
@@ -4266,10 +4300,10 @@ function drawHome(dt){
   ctx.fillStyle="rgba(14,32,30,.34)"; ctx.fill();
   ctx.font="800 "+Math.round(clamp(W*.031,10.5,13))+"px "+FONT;
   ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillStyle="rgba(255,251,242,.95)";
-  ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-42);
+  ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-42-BOT);
   ctx.restore();
   ctx.fillStyle="rgba(247,235,214,.62)";
-  ctx.fillText("单指 · 时机 · 断网可玩",cx,H-23);
+  ctx.fillText("单指 · 时机 · 断网可玩",cx,H-23-BOT);
   ctx.restore();
 }
 
@@ -5041,7 +5075,7 @@ function drawTut(dt){
   ctx.restore();
 
   /* 底部说明卡 */
-  const cw=Math.min(W-24,430), ch=128, cx=(W-cw)/2, cy=H-ch-18;
+  const cw=Math.min(W-24,430), ch=128, cx=(W-cw)/2, cy=H-ch-18-BOT;
   uiCard(cx,cy,cw,ch);
   ctx.save();
   ctx.textAlign="left"; ctx.textBaseline="middle";
@@ -5062,7 +5096,7 @@ function drawTut(dt){
   if(T.step===4){
     uiBtn("开始第 1 关",cx+cw-150,cy+ch-40,130,34,function(){ endTut(true); },true);
   }else{
-    uiBtn("跳过",W-84,20,64,32,function(){ endTut(false); },false);
+    uiBtn("跳过",SAFE_ON?12:W-84,SAFE_ON?HUD_Y:20,64,32,function(){ endTut(false); },false);
   }
 }
 
@@ -5119,6 +5153,7 @@ function fitText(t,maxW,font){
 }
 
 function drawBrandTop(){
+  if(SAFE_ON) return;   /* 真机这一行落在状态栏/胶囊按钮区，放不了，直接不画 */
   ctx.save();
   ctx.font="800 11px "+FONT; ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.fillStyle="rgba(36,28,24,.34)";
@@ -5478,10 +5513,10 @@ function hudPill(x,y,w,h,text,fill){
 }
 function drawPlayHUD(){
   ctx.save();
-  hudPill(12,12,116,32,"第 "+Game.level+" 关  "+Game.caught+"/"+(Game.target||6));
-  hudPill(12,50,98,30,"连击 ×"+Game.combo, Game.combo>=2?"#F2C14E":"rgba(255,251,242,.94)");
-  hudPill(W-92,12,80,32,"鱼骨 "+save.bones);
-  const tw=W-24, ty=88;
+  hudPill(12,HUD_Y,116,32,"第 "+Game.level+" 关  "+Game.caught+"/"+(Game.target||6));
+  hudPill(12,HUD_Y2,98,30,"连击 ×"+Game.combo, Game.combo>=2?"#F2C14E":"rgba(255,251,242,.94)");
+  hudPill(BONES_X,BONES_Y,80,BONES_H,"鱼骨 "+save.bones);
+  const tw=W-24, ty=TY;
   ctx.beginPath(); rr(ctx,12,ty,tw,12,6);
   ctx.fillStyle="rgba(36,28,24,.14)"; ctx.fill();
   const p=clamp(Game.tLeft/Game.total,0,1);
@@ -5505,7 +5540,7 @@ function drawPlayHUD(){
 
   if(Game.introT>0&&Game.mode==="play"){
     const a=Math.min(1,Game.introT*1.7);
-    const bwd=Math.min(W-54,332), bhd=86, bxd=(W-bwd)/2, byd=104;
+    const bwd=Math.min(W-54,332), bhd=86, bxd=(W-bwd)/2, byd=TY+16;
     const ch=chapterOf(Game.level), meta=levelMeta(Game.level);
     ctx.save();
     ctx.globalAlpha=a;
@@ -5535,7 +5570,7 @@ function drawPlayHUD(){
 
   /* 暂停（只在对局里出现，随时能退） */
   if(Game.mode==="play"&&!Game.paused){
-    const bx=W-136, by=12, bw=36, bh=32;
+    const bx=W-136, by=SAFE_ON?HUD_Y:12, bw=36, bh=32;
     HITS.push({x:bx-6,y:by-8,w:bw+12,h:bh+16,fn:function(){ Sfx.step(); Game.paused=true; Portal.stop(); }});
     ctx.save();
     ctx.beginPath(); rr(ctx,bx,by,bw,bh,16);
@@ -7438,8 +7473,7 @@ function boot(){
   if (PLATFORM === "web") webRelayout(true);
   Sfx.setMuted(!!save.muted);
   try{ if(WX.setInnerAudioOption) WX.setInnerAudioOption({obeyMuteSwitch:false,mixWithOther:true}); }catch(e){}
-  Portal.boot();
-  initRewardAd();   /* 激励视频提前建实例 + 预载，进失败页时能立刻弹 */
+  Portal.boot();  initRewardAd();   /* 激励视频提前建实例 + 预载，进失败页时能立刻弹 */
   if(!save.tut){
     startTut();
   }else if(!save.avatar && !save.nickSet){
