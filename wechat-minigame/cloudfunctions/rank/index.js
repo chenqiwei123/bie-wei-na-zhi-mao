@@ -11,9 +11,29 @@ const db = cloud.database();
 const _ = db.command;
 const COL = "scores";
 
+/* Node 15+ 默认把未处理的 Promise 拒绝当成致命错误，直接终止进程；
+   云端看到的就是 "145 code exit unexpected" —— 函数根本没抛错，是进程被杀了。
+   这里兜住：只记一行日志，绝不让进程退出。 */
+process.on("unhandledRejection", function (e) {
+  try { console.log("[rank] unhandledRejection " + String((e && (e.message || e.errMsg)) || e).slice(0, 200)); } catch (x) {}
+});
+process.on("uncaughtException", function (e) {
+  try { console.log("[rank] uncaughtException " + String((e && (e.message || e.errMsg)) || e).slice(0, 200)); } catch (x) {}
+});
+
 let ready = false;
 async function ensure() {
   if (ready) return;
+  /* 集合通常早就存在。先用一次最轻的查询探一下，通了就直接标记就绪；
+     以前每次冷启动都无条件 createCollection，集合已存在时那是个会抛错、
+     又慢的重操作，白占前几秒的执行预算。 */
+  try {
+    await db.collection(COL).limit(1).get();
+    ready = true;
+    return;
+  } catch (e) {
+    /* 集合不存在，往下走创建流程 */
+  }
   try { await db.createCollection(COL); } catch (e) { /* 已存在或权限不足，忽略 */ }
   ready = true;
 }
@@ -150,12 +170,10 @@ exports.main = async (event) => {
 async function handle(event) {
   const op = (event && event.op) || "list";
 
-  /* 预热：客户端在首页就会悄悄叫一次，把冷启动 + 首次建集合的时间提前用掉，
-     等玩家真点进排行榜时函数已经在跑。所以这里不等 ensure()，立刻回包。 */
-  if (op === "ping") {
-    ensure().catch(function () {});
-    return { ok: true, pong: 1, ready: ready, at: Date.now() };
-  }
+  /* 预热：只回一个 pong，不碰数据库。
+     上一版在这里异步起了 ensure() 就 return，进程随即被回收，
+     挂着的建集合请求被硬切，云端直接判 "code exit unexpected"——自己造的崩。 */
+  if (op === "ping") return { ok: true, pong: 1, at: Date.now() };
 
   await ensure();
   const { OPENID } = cloud.getWXContext();
@@ -232,10 +250,14 @@ async function handle(event) {
   if (listCache.data && listCache.key === ckey && Date.now() - listCache.at < 8000) return listCache.data;
 
   /* 只按 star 排序：多字段 orderBy 在没有复合索引时容易直接报错，
-     名次的先后在内存里按同一套 better() 规则重排，结果一致且不依赖索引。 */
+     名次的先后在内存里按同一套 better() 规则重排，结果一致且不依赖索引。
+     只取上榜要用的字段、最多 120 行：以前整行 300 条（含用不到的大字段），
+     序列化体积大，是云函数被拖到 6 秒后进程退出（145）的可疑来源之一。 */
+  const FIELDS = { _id: true, openid: true, uid: true, name: true, star: true,
+                   sec: true, score: true, fish: true, combo: true, avatar: true, at: true };
   const [topRes, ownRes] = await Promise.all([
-    withRetry(() => db.collection(COL).orderBy("star", "desc").limit(300).get()),
-    withRetry(() => db.collection(COL).where({ openid: OPENID }).limit(1).get())
+    withRetry(() => db.collection(COL).orderBy("star", "desc").field(FIELDS).limit(120).get()),
+    withRetry(() => db.collection(COL).where({ openid: OPENID }).field(FIELDS).limit(1).get())
   ]);
 
   const all = (topRes.data || []).slice().sort((a, b) => {
