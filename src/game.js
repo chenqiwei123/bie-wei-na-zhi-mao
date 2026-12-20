@@ -149,7 +149,17 @@ const RAF = (typeof requestAnimationFrame === "function")
   ? function(cb){ requestAnimationFrame(cb); }
   : function(cb){ setTimeout(function(){ cb(Date.now()); }, 16); };
 let ctx = cv ? cv.getContext("2d") : null;
-let W = SYS.windowWidth, H = SYS.windowHeight, DPR = Math.min(SYS.pixelRatio || 1, 2.5);
+/* 渲染分辨率上限：以前一律压到 2.5，dpr=3 的机器（iPhone 12 及以后）会略发虚。
+   这里按设备性能分三档放开，只改画布物理像素，逻辑坐标 W/H 完全不变。 */
+const DPR_CAP = (function(){
+  var b = (typeof SYS.benchmarkLevel === "number") ? SYS.benchmarkLevel : -1;  /* -1 = 平台没给 */
+  var mem = SYS.memorySize || 0;                                              /* 单位 MB */
+  /* iOS 上 benchmarkLevel 固定 -1、memorySize 也常拿不到，但 iPhone 8 以后 dpr 都是 3 且跑得动，直接放开 */
+  if (b >= 25 || mem >= 6144 || /iOS/i.test(SYS.system || "")) return 3;
+  if (b >= 10 || mem >= 4096) return 2.75;
+  return 2.5;
+})();
+let W = SYS.windowWidth, H = SYS.windowHeight, DPR = Math.min(SYS.pixelRatio || 1, DPR_CAP);
 /* 逻辑坐标 → 物理像素的缩放：大窗口下会小于 DPR，用来放大 UI */
 let UISCALE = DPR;
 
@@ -4031,7 +4041,7 @@ function layout(){
   /* 大窗口（桌面网页 / 横版 CraZyGames 视口）按比例缩小“逻辑画布”，
      这样 13px 的 HUD 文案不会被拉远成蚂蚁字；小游戏竖屏尺寸不受影响 */
   const cssW=SYS.windowWidth, cssH=SYS.windowHeight;
-  DPR=Math.min(SYS.pixelRatio||1,2.5);
+  DPR=Math.min(SYS.pixelRatio||1, DPR_CAP);
   const LOGICAL_MAX=1440;
   const big=Math.max(cssW,cssH);
   const k=big>LOGICAL_MAX ? LOGICAL_MAX/big : 1;
@@ -4294,15 +4304,24 @@ function drawHome(dt){
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="700 "+Math.round(Math.min(W*.032,12))+"px "+FONT;
   ctx.fillStyle="rgba(255,251,242,.88)";
-  /* 统计行压在鱼身上看不清，垫一层暗底 */
+  /* 两行统计压在水面深处：底部整体压暗（渐变压暗比一块圆角卡片自然），文字再描一层边 */
   ctx.save();
-  ctx.beginPath(); rr(ctx,cx-bw/2,H-64,bw,44,14);
-  ctx.fillStyle="rgba(14,32,30,.34)"; ctx.fill();
+  var gbot=ctx.createLinearGradient(0,H-104,0,H);
+  gbot.addColorStop(0,"rgba(8,24,22,0)");
+  gbot.addColorStop(.55,"rgba(8,24,22,.34)");
+  gbot.addColorStop(1,"rgba(8,24,22,.62)");
+  ctx.fillStyle=gbot; ctx.fillRect(0,H-104,W,104);
   ctx.font="800 "+Math.round(clamp(W*.031,10.5,13))+"px "+FONT;
-  ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillStyle="rgba(255,251,242,.95)";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillStyle="rgba(255,251,242,.96)";
+  ctx.lineWidth=3; ctx.strokeStyle="rgba(8,22,20,.6)"; ctx.lineJoin="round";
+  ctx.strokeText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-42-BOT);
   ctx.fillText("已通关 "+r.done+"/"+LEVEL_N+" · 累计抢鱼 "+r.catches+" 条 · 最高连击 ×"+r.combo,cx,H-42-BOT);
   ctx.restore();
-  ctx.fillStyle="rgba(247,235,214,.62)";
+  ctx.fillStyle="rgba(250,241,224,.88)";
+  ctx.font="700 "+Math.round(Math.min(W*.032,12))+"px "+FONT;
+  ctx.lineWidth=3; ctx.strokeStyle="rgba(8,22,20,.55)"; ctx.lineJoin="round";
+  ctx.strokeText("单指 · 时机 · 断网可玩",cx,H-23-BOT);
   ctx.fillText("单指 · 时机 · 断网可玩",cx,H-23-BOT);
   ctx.restore();
 }
@@ -5533,15 +5552,17 @@ function drawPlayHUD(){
     ctx.lineWidth=4.5; ctx.strokeStyle=P.red; ctx.stroke();
     ctx.restore();
   }
-  ctx.font="800 11px "+FONT; ctx.fillStyle=P.ink;
+  ctx.font="900 12.5px "+FONT; ctx.fillStyle=P.ink;
   ctx.textAlign="right"; ctx.textBaseline="alphabetic";
   ctx.fillText(Math.max(0,Math.ceil(Game.tLeft))+"s",W-12,ty-6);
   ctx.restore();
 
   if(Game.introT>0&&Game.mode==="play"){
     const a=Math.min(1,Game.introT*1.7);
-    const bwd=Math.min(W-54,332), bhd=86, bxd=(W-bwd)/2, byd=TY+16;
+    /* 横幅靠左放：右边要给姜太公和那根鱼竿让位，以前居中会把竿从卡片中间切断 */
+    const bwd=Math.min(W-118,268), bhd=84, bxd=12, byd=TY+18;
     const ch=chapterOf(Game.level), meta=levelMeta(Game.level);
+    const bx2=bxd+bwd/2;
     ctx.save();
     ctx.globalAlpha=a;
     ctx.beginPath(); rr(ctx,bxd,byd,bwd,bhd,18);
@@ -5549,11 +5570,11 @@ function drawPlayHUD(){
     ctx.lineWidth=3; ctx.strokeStyle="rgba(242,193,78,.85)"; ctx.stroke();
     ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.font="800 11px "+FONT; ctx.fillStyle="rgba(247,235,214,.62)";
-    ctx.fillText("第 "+Game.level+" 关 · "+ch.name+" "+ch.mark,W/2,byd+17);
+    ctx.fillText("第 "+Game.level+" 关 · "+ch.name+" "+ch.mark,bx2,byd+17);
     ctx.font="900 23px "+FONT; ctx.fillStyle="#FFF6E8";
-    ctx.fillText(meta.name,W/2,byd+44);
+    ctx.fillText(meta.name,bx2,byd+43);
     ctx.font="700 11.5px "+FONT; ctx.fillStyle="#F2C14E";
-    ctx.fillText(meta.tag,W/2,byd+68);
+    ctx.fillText(meta.tag,bx2,byd+66);
     ctx.restore();
   }
 
