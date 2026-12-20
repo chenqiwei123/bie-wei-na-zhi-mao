@@ -3702,6 +3702,8 @@ function endMatch(reason){
 }
 
 /* ===================== 存档 ===================== */
+/* 本机启动时到底有没有存档：没有就允许云端把它补回来 */
+let saveHadLocal=false;
 function defaultSave(){
   return { bones:20, catSkin:"orange", foodSkin:"fish", catAct:"",
     uid:"", nick:"", ranked:0,
@@ -3714,6 +3716,7 @@ function defaultSave(){
 function loadSave(){
   try{
     const raw=WX.getStorageSync("bfmcat_v1");
+    saveHadLocal=!!raw;
     save = raw ? (typeof raw==="string"?JSON.parse(raw):raw) : defaultSave();
   }catch(e){ save=defaultSave(); }
   if(!save.stars) save.stars={};
@@ -3735,8 +3738,91 @@ function loadSave(){
   save.owned.fish=["fish"];
   save.maxLevel=Math.max(1,save.maxLevel||1);
 }
-function persist(){
+function persistLocal(){
   try{ WX.setStorageSync("bfmcat_v1", JSON.stringify(save)); }catch(e){}
+}
+function persist(){
+  persistLocal();
+  cloudSaveSoon();
+}
+
+/* ===================== 云端存档（换手机 / 清缓存续档） ===================== */
+/* 这里全程不碰 openid。理由：云开发集合权限设成「仅创建者可读写」后，
+   客户端 get() 只会返回自己创建的记录，add 时云端自动补 _openid。
+   所以同一微信账号换设备、清缓存，拉回来的天然就是自己那一行，
+   不同账号天然隔离，不需要把 openid 传到前端。 */
+const SAVE_DB_COL="saves";
+let cloudDocId="", cloudSaveT=0, cloudSaving=false;
+
+/* 进度打分：关卡优先，其次总星数。用来判断云端和本地谁更该保留 */
+function progressOf(s){
+  if(!s) return 0;
+  let star=0; const st=s.stars||{};
+  for(const k in st) star+=(st[k]||0);
+  return (s.maxLevel||1)*1000+star;
+}
+function cloudSavePull(cb){
+  const d=cloudDb();
+  if(!d){ if(cb) cb(false); return; }
+  try{
+    d.collection(SAVE_DB_COL).limit(1).get({
+      success:function(res){
+        const row=(res&&res.data&&res.data[0])||null;
+        if(!row||!row.data){ if(cb) cb(false); return; }
+        cloudDocId=row._id||"";
+        let remote=null;
+        try{ remote=typeof row.data==="string"?JSON.parse(row.data):row.data; }catch(e){}
+        if(!remote||typeof remote!=="object"){ if(cb) cb(false); return; }
+        /* 只在「本机根本没有存档」或「云端进度严格更高」时采纳。
+           否则一律保住本地：宁可丢云端，也不能把正在玩的进度盖回去。 */
+        const take=!saveHadLocal || progressOf(remote)>progressOf(save);
+        if(!take){ if(cb) cb(false); return; }
+        const keepUid=save.uid||"";               /* 本机身份不变，排行榜「我」不漂移 */
+        remote.uid=keepUid||remote.uid||"";
+        if((save.bones||0)>(remote.bones||0)) remote.bones=save.bones;  /* 鱼干只增不减 */
+        if(!remote.stars) remote.stars={};
+        if(!remote.times) remote.times={};
+        if(!remote.chapterGift) remote.chapterGift={};
+        if(!remote.voiceOff) remote.voiceOff={};
+        if(!remote.owned) remote.owned={cat:["orange"],fish:["fish"],act:[]};
+        save=remote;
+        persistLocal();
+        if(cb) cb(true);
+      },
+      fail:function(){ if(cb) cb(false); }
+    });
+  }catch(e){ if(cb) cb(false); }
+}
+function cloudSaveSoon(){
+  if(!IS_WECHAT||!RANK_CFG.env) return;
+  if(cloudSaveT) return;                 /* 4 秒内的多次 persist 合并成一次云写 */
+  cloudSaveT=setTimeout(function(){ cloudSaveT=0; cloudSavePush(); },4000);
+}
+function cloudSavePush(){
+  if(cloudSaving) return;
+  const d=cloudDb();
+  if(!d) return;
+  cloudSaving=true;
+  const body={ data:JSON.stringify(save), at:Date.now(),
+    lv:save.maxLevel||1, star:starSumOf(save), uid:save.uid||"",
+    nick:save.nick||"", avatar:save.avatar||"" };
+  const done=function(){ cloudSaving=false; };
+  try{
+    if(cloudDocId){
+      d.collection(SAVE_DB_COL).doc(cloudDocId).update({ data:body,
+        success:function(){ done(); },
+        fail:function(){ cloudDocId=""; done(); } });
+    }else{
+      d.collection(SAVE_DB_COL).add({ data:body,
+        success:function(r){ cloudDocId=(r&&r._id)||""; done(); },
+        fail:function(){ done(); } });
+    }
+  }catch(e){ done(); }
+}
+function starSumOf(s){
+  let n=0; const st=(s&&s.stars)||{};
+  for(const k in st) n+=(st[k]||0);
+  return n;
 }
 
 function saveRecText(){
@@ -7282,6 +7368,18 @@ function boot(){
   rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
   rankWarm();      /* 顺手把云函数叫醒（ping 立刻回），别等玩家点排行榜才冷启动 */
   rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
+  /* 云端存档：换手机或清缓存后，把进度拉回来。延迟 600ms，先让首屏出来再拉，
+     拉到且比本地新才覆盖（本地没存档时一律采纳）。 */
+  if(IS_WECHAT && RANK_CFG.env){
+    setTimeout(function(){
+      cloudSavePull(function(took){
+        if(!took) return;
+        if(Scene==="profile" && save.nickSet) closeProfile(false);
+        rankSubmit();
+      });
+    },600);
+    try{ if(typeof wx!=="undefined" && wx.onHide) wx.onHide(function(){ cloudSavePush(); }); }catch(e){}
+  }
   layout();
   if (PLATFORM === "web") webRelayout(true);
   Sfx.setMuted(!!save.muted);
