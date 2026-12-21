@@ -1362,7 +1362,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.9.0","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.9.1","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -6760,6 +6760,9 @@ function drawUserAvatar(a,label,x,y,s,self){
 
 /* 选图 → 压缩 → 落盘 → 上传 */
 function pickAvatar(){
+  /* 2026-12-21：微信端彻底关掉相册选图。昵称头像只认微信授权，
+     隐私指引里就不再声明“选中的照片或视频信息”，声明与实现一一对应。 */
+  if(IS_WECHAT){ toast("昵称头像只能用微信资料，点资料面板的「一键更新」重新授权",3); return; }
   const api=HOST.api;
   if(!api){ toast("这个端暂不支持选头像"); return; }
   const afterPrivacy=function(){
@@ -6805,7 +6808,7 @@ function pickAvatar(){
 /* 把失败原因翻成人话，并给出下一步该去哪配 */
 function pickHint(e){
   const m=String((e&&(e.errMsg||e.errmsg||e.message))||"");
-  if(/privacy|scope|隐私/i.test(m)) return "先在微信后台「设置→服务内容声明→用户隐私保护指引」勾选“选中的照片或视频信息”";
+  if(/privacy|scope|隐私/i.test(m)) return IS_WECHAT?"读不到微信资料，点「一键更新微信昵称和头像」重新授权":"先在微信后台「服务内容声明→用户隐私保护指引」勾选“选中的照片或视频信息”";
   if(/cancel/i.test(m)) return "";
   if(/auth|deny|denied/i.test(m)) return "相册权限被拒绝了，可在系统设置里打开";
   return m?("选图失败："+m.slice(0,40)):"选图失败，先挑一个预设头像吧";
@@ -7270,11 +7273,12 @@ function takeWechatAvatar(url){
    注意小游戏没有 canvasToTempFilePath，抓出来的像素没法落盘成文件，
    所以只用于临时展示；拿不到就直接引导相册，不再空等 3 秒。 */
 let avGrabBusy=false;
+const WX_AV_HINT="微信头像没取到，点「一键更新微信昵称和头像」再授权一次";
 function grabWechatAvatar(autoPick){
-  const doPick=function(){ if(autoPick!==false) pickAvatar(); };
+  const doPick=function(){ if(autoPick!==false && !IS_WECHAT) pickAvatar(); };
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
   if(!odc||!WX.createCanvas){
-    if(autoPick===false) toast("这台设备取不到微信头像，可以点相册自己选一张",3);
+    if(autoPick===false) toast(IS_WECHAT?WX_AV_HINT:"这台设备取不到头像，可以点相册自己选一张",3);
     else doPick();
     return;
   }
@@ -7286,7 +7290,7 @@ function grabWechatAvatar(autoPick){
   const retry=function(){
     if(tries>=6){
       avGrabBusy=false;
-      toast(autoPick===false?"微信头像没取到，可以点相册自己选一张":"微信头像没取到，从相册选一张",3);
+      toast(autoPick===false?WX_AV_HINT:"微信头像没取到，点「一键更新微信昵称和头像」再授权一次",3);
       doPick();
       return;
     }
@@ -7324,7 +7328,8 @@ function grabWechatAvatar(autoPick){
 }
 
 function useWechatProfile(){
-  /* 平台不再提供真实微信头像，统一走相册选图 */
+  /* 微信端只认授权来的资料，不给任何自定义入口；其他端才允许相册选图 */
+  if(IS_WECHAT){ toast("点资料面板的「一键更新微信昵称和头像」",3); return; }
   pickAvatar();
 }
 

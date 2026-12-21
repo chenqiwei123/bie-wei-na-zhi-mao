@@ -46,5 +46,16 @@ chk("主域不再有 console.error（会触发 reporter 递归）", !/console\.e
   (game.match(/console\.error\s*\(/g) || []).length);
 chk("主域不再读第三方头像域名", !/thirdwx\.qlogo\.cn/.test(game));
 
+/* 2026-12-21：微信端关掉相册选图，隐私指引里就不再声明“选中的照片或视频信息”。
+   这条契约防止以后有人把相册入口悄悄开回来，导致声明与实现不一致被审核打回。 */
+const pick = sliceFn(game, "function pickAvatar(){");
+chk("pickAvatar 存在", pick.length > 200, pick.length);
+chk("微信端 pickAvatar 直接拒绝（不碰 chooseMedia）",
+  /if\s*\(\s*IS_WECHAT\s*\)\s*\{[^}]*return[^}]*\}/.test(pick) &&
+  pick.indexOf("IS_WECHAT") < pick.indexOf("chooseMedia"),
+  pick.slice(0, 200));
+chk("相册兜底被 IS_WECHAT 分支挡住", /IS_WECHAT\s*\?\s*WX_AV_HINT/.test(grab) && /&&\s*!IS_WECHAT\s*\)\s*pickAvatar/.test(grab));
+chk("微信头像失败引导一键更新", /一键更新微信昵称和头像/.test(grab));
+
 console.log("\n" + (fail === 0 ? "全部通过" : "有失败") + "：" + pass + " PASS / " + fail + " FAIL");
 process.exit(fail === 0 ? 0 : 1);
