@@ -545,7 +545,7 @@ function pounceLive(){ const P=Game.pounce; return (P&&P.on)?P:null; }
 /* 猫在岸边能走到的范围：按位图猫的真实显示宽度留边，别让半个身子跑出屏幕 */
 function catBounds(){
   const cs=catScale();
-  let unit=.6767, fw=299;
+  let unit=.6905, fw=293;
   if(typeof ART_DATA!=="undefined"&&ART_DATA){
     const m=ART_DATA.characters&&ART_DATA.characters.cat;
     const f=ART_DATA.frames&&ART_DATA.frames.cat&&ART_DATA.frames.cat.idle;
@@ -1362,7 +1362,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"__BUILD_VER__","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"__BUILD_VER__","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6905},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":330,"h":330,"gy":253},"land":{"x":346,"y":8,"w":330,"h":330,"gy":236},"cheer":{"x":684,"y":8,"w":330,"h":330,"gy":290},"idle":{"x":8,"y":346,"w":293,"h":294,"gy":249},"yawn":{"x":309,"y":346,"w":292,"h":294,"gy":249},"runB":{"x":609,"y":346,"w":249,"h":214,"gy":186},"runA":{"x":8,"y":648,"w":253,"h":205,"gy":185},"leap":{"x":269,"y":648,"w":277,"h":199,"gy":172},"crouch":{"x":554,"y":648,"w":281,"h":168,"gy":153}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -4626,7 +4626,11 @@ function actPose(id,k,fly){
     const e=Math.sin(Math.PI*k);
     o.tilt=.20+.11*e; o.lean=.05+.05*e; o.dy=1.6*e; o.sy=1-.014*e;
   }else if(id==="yawn"){
-    o.tilt=-.15; o.sy=1+.012*Math.sin(k*Math.PI);
+    /* 打哈欠 = 图集自带的 yawn 帧（闭眼、张嘴、仰头都在原画里），
+       这里只叠一点整体呼吸，不另加转头/抬头的表演，也不另画嘴 */
+    /* tilt=0 是"不叠加转头"，不是表演：headTilt 是跨动作残留的状态，
+       不清零的话上一个动作的点头会带进打哈欠（原画本来就仰头，再低头就拧了） */
+    o.pose="yawn"; o.tilt=0; o.sy=1+.008*Math.sin(k*Math.PI);
   }else if(id==="hop"){
     if(k<.22){ o.pose="crouch"; o.sy=.92; o.sx=1.04; }
     else if(k<.72){
@@ -4694,29 +4698,14 @@ function drawHomeFly(){
   ctx.moveTo(0,-3.6*cs); ctx.lineTo(3.4*cs,-8.4*cs); ctx.stroke();
   ctx.restore();
 }
-/* 动作的嘴部：打哈欠张嘴冒 z z，舔爪吐舌、爪上留湿痕。
-   首页和商店试演台共用一套，参数是"猫脚底中心"和猫的绘制缩放 */
+/* 动作的嘴部：只剩舔爪（吐舌 + 爪上湿痕）。
+   打哈欠的张嘴已经画在图集 yawn 帧里，这里不再叠任何嘴或"z"，否则等于在
+   原画上另画一张嘴，会和原画那张嘴错位成两张嘴 */
 function drawActMouthAt(id,k,t,cx,cy,s){
-  if(id==="stretch"){
-    return;
-  }
-  if(id!=="yawn"&&id!=="lick") return;
-  /* 嘴的落点：mouthPos() 的 -104 其实是鼻子高度，真正的嘴在它下面约 12 个单位，
-     所以这里单独取 -92；否则打哈欠的嘴会把鼻子盖成一个黑点 */
+  if(id!=="lick") return;
   const mx=cx+42*s, my=cy-92*s;
   ctx.save();
-  if(id==="yawn"){
-    const o=Math.sin(Math.PI*clamp(k,0,1));
-    ctx.beginPath(); ellipse(ctx,mx,my+1*s,(5+6.4*o)*s,(2.8+5.2*o)*s);
-    ctx.fillStyle="#7A2A22"; ctx.fill();
-    ctx.lineWidth=1.6*s; ctx.strokeStyle=P.ink; ctx.stroke();
-    ctx.font="800 "+Math.round(Math.max(10,12*s))+"px "+FONT;
-    ctx.fillStyle="rgba(36,28,24,.5)";
-    for(let i=0;i<3;i++){
-      const z=k*3-i;
-      if(z>0) ctx.fillText("z",mx+(42+z*12)*s,my-(28+z*15)*s);
-    }
-  }else{
+  {
     const o=.5+.5*Math.sin(t*9);
     ctx.globalAlpha=.96;
     ctx.beginPath(); ellipse(ctx,mx-1*s,my+(2+2.8*o)*s,4.2*s,(4.4+3.8*o)*s);
@@ -4744,10 +4733,10 @@ function drawActMouthAt(id,k,t,cx,cy,s){
   }
   ctx.restore();
 }
-/* 舔爪 / 打哈欠的嘴部表现：跟着动作进度走，不依赖一次性特效 */
+/* 舔爪的嘴部表现：跟着动作进度走。打哈欠、伸懒腰的口型都在图集帧里，不再叠画 */
 function drawHomeActMouth(){
   const a=Home.act;
-  if(!a||(a.id!=="lick"&&a.id!=="yawn"&&a.id!=="stretch")) return;
+  if(!a||a.id!=="lick") return;
   if(Home.fly) return;
   /* 位图猫是 3/4 侧脸，嘴在身体中心偏右一点；这里单独算，别蹭闯关那套偏移。
      缩放必须用 catScale()：猫是按 catScale 画的，用 L.cs 会把打哈欠的嘴画到头顶上去 */
@@ -5574,8 +5563,8 @@ function drawActStage(x,y,w,h){
   Game.poseHold=null;
   ctx.restore();
   c.headTilt=old.tilt; c.lean=old.lean; c.squash=old.sq; c.flip=old.flip;
-  /* 试演台同样要演"嘴"：不然打哈欠只是低头、舔爪只是凑近，看不出来 */
-  drawActMouthAt(demo.id,demo.k,clamp(Game.t-SHOPDEMO.start,0,99),
+  /* 试演台只给舔爪补舌头：打哈欠的张嘴在图集 yawn 帧上，再叠一张就是两张嘴 */
+  if(demo.id==="lick") drawActMouthAt(demo.id,demo.k,clamp(Game.t-SHOPDEMO.start,0,99),
                  x+w*.5+pose.dx*sc,groundY+pose.dy*sc,sc);
   ctx.restore();
   /* 边框 + 角标 */
@@ -5664,17 +5653,7 @@ function drawPerk(){
   const m=mouthPos(), k=1-clamp(p.t/p.dur,0,1);
   ctx.save();
   ctx.globalAlpha=Math.min(1,p.t*2.2);
-  if(p.id==="yawn"){
-    const o=Math.sin(Math.PI*k);
-    ctx.beginPath(); ellipse(ctx,m.x+2,m.y+4,9+9*o,5+9*o);
-    ctx.fillStyle="#7A2A22"; ctx.fill();
-    ctx.lineWidth=2; ctx.strokeStyle=P.ink; ctx.stroke();
-    ctx.font="800 13px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
-    for(let i=0;i<3;i++){
-      const z=k*3-i;
-      if(z>0) ctx.fillText("z",m.x+24+z*11,m.y-12-z*15);
-    }
-  }else if(p.id==="lick"){
+  if(p.id==="lick"){
     ctx.beginPath(); ellipse(ctx,m.x+3,m.y+7+Math.sin(k*Math.PI*4)*2,6,9);
     ctx.fillStyle="#E86A78"; ctx.fill();
     ctx.lineWidth=1.8; ctx.strokeStyle=P.ink; ctx.stroke();

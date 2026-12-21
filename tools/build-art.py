@@ -23,13 +23,15 @@ ART = os.path.join(ROOT, "src", "art")
 RAW_CAT = os.path.join(ART, "raw2")
 RAW_FISH = os.path.join(ART, "raw")
 
-CAT_FRAMES = ["idle", "crouch", "leap", "reach", "land", "cheer", "runA", "runB"]
+CAT_FRAMES = ["idle", "crouch", "leap", "reach", "land", "cheer", "runA", "runB", "yawn"]
 CAT_FLIP = {"crouch"}          # 原画朝左的帧，入图集前镜像成朝右
 FISH_FRAMES = ["fish0", "fish1", "fish2", "fish3"]   # 0 蓝鳞 1 青鳞 2 粉鳞 3 金鳞
 # 各鱼种的目标色相（0-1），从 base 的平均色相旋转过去
 FISH_HUE = {1: 0.44, 2: 0.90, 3: 0.09}
 FISH_TONE = {1: (1.02, 0.98), 2: (1.05, 1.04), 3: (1.10, 1.06)}  # (饱和度, 明度)
-CAT_H = 300          # 猫：idle 帧在图集里的像素高（约 2x 屏幕显示尺寸）
+CAT_H = 294          # 猫：idle 帧在图集里的像素高（约 2x 屏幕显示尺寸）
+# 少数帧用固定脚底间距（占帧高的比例），值是 idle 实测的 45/294
+CAT_FOOT_RATIO = {"yawn": 45 / 294}
 FISH_H = 96
 
 
@@ -182,7 +184,12 @@ def build(name, names, rawdir, target_h, outline=False, flip=None, ims=None):
         h = max(1, int(round(im.height * k)))
         s = im.resize((w, h), Image.LANCZOS)
         baked = bake_outline(s) if outline else s
-        frames.append({"name": n, "im": baked, "gy": ground_line(baked)})
+        gy = ground_line(baked)
+        # 60 分位对"身体更宽的帧"会算得偏低（脚在更多列上都压到底边），
+        # yawn 是重绘帧，钉住它与 idle 相同的脚底间距，免得切帧时整只猫上下跳
+        if n in CAT_FOOT_RATIO:
+            gy = int(round(baked.height * (1 - CAT_FOOT_RATIO[n])))
+        frames.append({"name": n, "im": baked, "gy": gy})
     atlas, placed = pack(frames)
     png = name + "-atlas.png"
     atlas.save(os.path.join(ART, png), optimize=True)
@@ -212,7 +219,7 @@ manifest = {
     "assetVer": "__BUILD_VER__",
     "characters": {
         "cat": {"atlas": cat_meta["image"], "size": cat_meta["size"],
-                "cols": 18, "unit": round(203 / 300, 4)},
+                "cols": 18, "unit": round(203 / CAT_H, 4)},
         "fish": {"atlas": fish_meta["image"], "size": fish_meta["size"],
                  "cols": 14, "unit": 0.0},
     },
@@ -223,3 +230,18 @@ js = "/* 由 tools/build-art.py 生成，勿手改 */\nvar ART_DATA=" + json.dum
 with open(os.path.join(ART, "manifest.js"), "w", encoding="utf-8") as fp:
     fp.write(js)
 print("manifest.js", len(js), "B")
+
+# 主逻辑里的 ART_DATA 是内联副本（小游戏运行时不读 manifest.js），
+# 每次重建都必须同步，否则新帧（如 yawn）在产物里取不到坐标、回退成 idle
+import re
+game_js = os.path.join(ROOT, "src", "game.js")
+with open(game_js, encoding="utf-8") as fp:
+    src = fp.read()
+body = js.split("var ART_DATA=", 1)[1].rstrip().rstrip(";")
+new_src, n = re.subn(r"var ART_DATA=\{.*?\};", "var ART_DATA=" + body + ";", src, count=1)
+if n == 1:
+    with open(game_js, "w", encoding="utf-8", newline="") as fp:
+        fp.write(new_src)
+    print("sync src/game.js ART_DATA ok")
+else:
+    print("!! sync src/game.js ART_DATA FAILED (anchor not found)")
