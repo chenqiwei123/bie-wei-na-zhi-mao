@@ -17,6 +17,7 @@ let view = { w: 300, h: 420, dpr: 1, keys: ['best', 'time', 'meta'], nick: '', m
 let friends = []        // 好友行（含自己）
 let own = null          // 自己的行
 let avatars = {}        // avatarUrl -> Image | 'loading'
+let loadErr = ''        // 关系链接口失败原因（空态时直接显示，别再让人猜）
 
 /* 开放数据域的画布上下文是精简实现，setLineDash 不保证存在
    （3.18.2 的 WAGameSubContext 里就不是函数，直接调会 TypeError，
@@ -90,8 +91,20 @@ function load() {
   // 好友
   wx.getFriendCloudStorage({
     keyList: keys,
-    success: function (res) { friends = (res.data || []).map(function (p) { return toRow(p, false) }); done() },
-    fail: fail
+    success: function (res) {
+      const d = (res && res.data) || []
+      loadErr = ''
+      friends = d.map(function (p) { return toRow(p, false) })
+      if (!d.length) {
+        try { console.warn('friend-rank: getFriendCloudStorage 返回 0 条，好友可能还没写过托管数据') } catch (e) {}
+      }
+      done()
+    },
+    fail: function (e) {
+      loadErr = String((e && (e.errMsg || e.message)) || 'getFriendCloudStorage:fail')
+      try { console.warn('friend-rank: ' + loadErr) } catch (e2) {}
+      done()
+    }
   })
 
   // 自己：优先主域传来的成绩，其次读自己的托管数据，两者取"更完整"的那份
@@ -152,8 +165,7 @@ function toRow(p, isSelf) {
 
 function num(v, d) { v = +v; return isFinite(v) ? v : (d || 0) }
 
-function merge() {
-  const out = friends.slice()
+function merge() {  const out = friends.slice()
   const me = own || meRow()
   if (me && me.name) {
     own = me
@@ -194,6 +206,13 @@ function draw() {
   const list = friends
 
   if (!list.length) {
+    if (loadErr) {
+      /* 接口失败和"真的没好友"要分开说：不然用户只会觉得榜坏了 */
+      drawText('好友数据没取到', w / 2, h / 2 - 38, 15, 'rgba(36,28,24,.72)', 'center', '900')
+      drawText(loadErr.slice(0, 40), w / 2, h / 2 - 6, 10.5, 'rgba(192,71,42,.9)', 'center', '700')
+      drawText('退出去重进一次，还不行就是关系链接口没开', w / 2, h / 2 + 20, 10.5, 'rgba(36,28,24,.5)', 'center', '700')
+      return
+    }
     drawText('好友榜还是空的', w / 2, h / 2 - 34, 15, 'rgba(36,28,24,.72)', 'center', '900')
     drawText('把游戏分享给好友，一起抢鱼比星', w / 2, h / 2 - 4, 12.5, 'rgba(36,28,24,.58)', 'center', '800')
     drawText('自己上榜只需打一关', w / 2, h / 2 + 22, 11.5, 'rgba(36,28,24,.44)', 'center', '700')
@@ -234,7 +253,8 @@ function draw() {
   /* 好友不多的时候下面会空一大片：补一块引导，别让人以为榜没加载完 */
   const roomLeft = h - footer - 8 - usedBottom
   let tailY = h - 13          /* 差距提示默认贴底；有引导卡时跟着卡走，别孤零零漂在最后 */
-  if (shown <= 5 && roomLeft > 104) {
+  /* 只有真的很少（≤3 人）才铺引导卡：4 人以上再铺，卡片 + 空位会把榜单挤成"我们没人" */
+  if (shown <= 3 && roomLeft > 104) {
     const bx = pad - 2, bw = w - (pad - 2) * 2
     /* 卡紧贴列表下方：紧跟内容比悬在半空更像"这就是全部" */
     const bh = Math.min(104, roomLeft - 30)
@@ -253,9 +273,10 @@ function draw() {
     drawText('好友越多，这个榜越有意思', w / 2, cy0 + 21, 10, 'rgba(36,28,24,.50)', 'center', '700')
     tailY = Math.min(h - 13, by + bh + 26)
 
-    /* 卡下面那一大片白最伤：摆成"空席位"，一眼就懂在等谁 */
-    let sy = by + bh + 14
-    while (sy + 46 < h - footer - 20) {
+    /* 卡下面那一大片白最伤：摆成"空席位"，一眼就懂在等谁。
+       但最多两个：铺满整屏会变成"这游戏没人玩"的错觉。 */
+    let sy = by + bh + 14, slots = 0
+    while (slots < 2 && sy + 46 < h - footer - 20) {
       ctx.save()
       ctx.beginPath()
       roundRect(ctx, bx, sy, bw, 44, 12)
@@ -264,10 +285,35 @@ function draw() {
       dash([])
       ctx.restore()
       drawText('空位 · 等好友来', w / 2, sy + 23, 10, 'rgba(36,28,24,.24)', 'center', '700')
-      sy += 52
+      sy += 52; slots++
     }
     /* 差距提示得跟着最后一行席位走，不能压在席位框里；实在没地方就让它画到画布外 */
     tailY = (sy + 14 <= h - 6) ? (sy + 2) : (h + 80)
+  } else if (roomLeft > 150) {
+    /* 好友 4 人以上、用户已经看到"榜是活的"之后，就别再摆空位框了
+       （越摆越像没人玩）。空出来的地方改成排名规则，既填满版面又解释了口径。
+       卡片放在剩余空间的正中，上下留白对称，看着是"分段排版"而不是"忘了填"。 */
+    const bx = pad - 2, bw = w - (pad - 2) * 2
+    const bh = Math.min(176, Math.max(120, Math.floor(roomLeft * 0.52)))
+    const by = usedBottom + Math.floor((roomLeft - bh) / 2)
+    ctx.save()
+    ctx.beginPath()
+    roundRect(ctx, bx, by, bw, bh, 14)
+    ctx.fillStyle = 'rgba(36,28,24,.035)'; ctx.fill()
+    dash([6, 5])
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(36,28,24,.14)'; ctx.stroke()
+    dash([])
+    ctx.restore()
+    const lines = ['星星多的排前面', '同星比累计最快用时', '还一样就比抓鱼数', '点「分享给好友」拉人进榜']
+    const head = 26
+    const step = Math.min(26, Math.floor((bh - head - 16) / Math.max(1, lines.length)))
+    drawText('好友榜怎么排', w / 2, by + 22, 12, 'rgba(232,118,60,1)', 'center', '900')
+    for (let i = 0; i < lines.length; i++) {
+      const ry = by + head + 16 + i * step
+      if (ry > by + bh - 8) break
+      const num = i < 3 ? ['① ', '② ', '③ '][i] : ''
+      drawText(num + lines[i], w / 2, ry, 10.5, i < 3 ? 'rgba(36,28,24,.58)' : 'rgba(232,118,60,.86)', 'center', '700')
+    }
   }
 
   // 底部：把自己和上一名的差距写在明面上，制造"再打一关就能反超"的冲动
@@ -321,7 +367,10 @@ function drawRow(p, i, y) {
   const clipW = Math.max(24, w - nameX - rightW - badgeW - pad)
   ctx.save(); ctx.beginPath(); ctx.rect(nameX, y, clipW, rowH); ctx.clip()
   drawText(p.name, nameX, y + rowH / 2 - 7, 12.5, INK, 'left', '900')
-  drawText((p.done ? p.done + '关 · ' : '') + '用时 ' + fmt(p.sec),
+  /* 刚进游戏还没来得及打的好友：托管数据里只有昵称头像，成绩全是 0。
+     直接写"用时 --:--"像坏了，换成一句人话。 */
+  const fresh = !p.star && !p.sec && !p.done && !p.fish
+  drawText(fresh ? '刚加入，还没开抢' : ((p.done ? p.done + '关 · ' : '') + '用时 ' + fmt(p.sec)),
     nameX, y + rowH / 2 + 8, 10, 'rgba(36,28,24,.48)', 'left', '700')
   ctx.restore()
 
@@ -402,13 +451,18 @@ function drawPreset(id,x,y,s){
 
 function drawAvatar(p, x, y, s) {
   const cx = x + s / 2, cy = y + s / 2
-  const pid = p.self ? presetId(p.av || (view.me && view.me.a)) : -1
+  /* 头像优先级：meta.av（https 微信头像 / 内置预设 p0~p7）→ avatarUrl → 昵称首字。
+     以前只认 avatarUrl，而微信 2022 之后给的是灰头像或空串，自己那行又只认预设，
+     预设头像下架后两边都只剩首字，好友榜就"全是没有头像的圆"。 */
+  const avStr = String(p.av || '')
+  const pid = presetId(avStr)
   if (pid >= 0) { drawPreset(pid, x, y, s); return }
+  const url = /^https?:\/\//i.test(avStr) ? avStr : String(p.avatar || '')
 
   ctx.beginPath(); ctx.arc(cx, cy, s / 2, 0, Math.PI * 2)
   ctx.fillStyle = p.self ? '#F6D8C2' : '#E8DDC8'; ctx.fill()
 
-  const img = p.self ? null : getAvatar(p.avatar)
+  const img = url ? getAvatar(url) : null
   if (img && img.width) {
     ctx.save()
     ctx.beginPath(); ctx.arc(cx, cy, s / 2 - 1.5, 0, Math.PI * 2); ctx.clip()
@@ -464,8 +518,15 @@ function getAvatar(url) {
   if (hit) return hit
   avatars[url] = 'loading'
   const img = wx.createImage()
+  let tries = 0
   img.onload = function () { avatars[url] = img; draw() }
-  img.onerror = function () { avatars[url] = null }
+  /* 微信头像域名偶尔第一次会失败（弱网/域名白名单刚生效），
+     直接判死就会永远只剩首字，所以静默重试两次再放弃。 */
+  img.onerror = function () {
+    tries++
+    if (tries < 3) { setTimeout(function () { try { img.src = url } catch (e) {} }, 700 * tries); return }
+    avatars[url] = null
+  }
   img.src = url
   return null
 }

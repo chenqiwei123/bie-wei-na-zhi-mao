@@ -1353,7 +1353,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.8.0","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.8.1","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -3737,6 +3737,7 @@ function endMatch(reason){
   Game.mode="over"; Game.overReason=reason; Game.tug=null;
   Scene="over";
   Native.gcSubmit(save.catches||0);
+  uploadScoreSoon();                   /* 没通关也要在好友榜留个位，不然好友永远看不到你 */
   Sfx.fail(); setMood("smug",2);
   CatVoice.play("yowl",1);             /* 你没抢够：它拖长音抗议，比单纯嘲笑更有戏 */
   Portal.stop(); Portal.midgame();
@@ -3903,14 +3904,27 @@ function uploadScore(){
   if(!WX.setUserCloudStorage) return;
   const r=saveRecText();
   const now=Math.floor(Date.now()/1000);
-  /* best=星星数（好友榜主排序），time=累计最快用时秒数（越小越强），meta=自定义昵称 */
+  /* best=星星数（好友榜主排序），time=累计最快用时秒数，meta=昵称/关卡/鱼/头像。
+     头像这里以前只放内置预设，预设取消之后永远写空串，好友那头就只能看到首字，
+     所以改成照 avatarValue 的规则直传 https 头像。 */
   const kv=[
     { key:"best", value:JSON.stringify({ wxgame:{ score:r.starSum, update_time:now } }) },
-    { key:"time", value:JSON.stringify({ wxgame:{ score:r.timeSum, update_time:now } }) }
+    { key:"time", value:JSON.stringify({ wxgame:{ score:r.timeSum, update_time:now } }) },
+    { key:"meta", value:JSON.stringify({ nick:save.nick||"", done:r.done, combo:r.combo, fish:r.catches,
+        av:avatarValue(save.avatar) }) }
   ];
-  if(save.nick||save.avatar) kv.push({ key:"meta", value:JSON.stringify({ nick:save.nick||"", done:r.done, combo:r.combo, fish:r.catches,
-    av:(presetId(save.avatar)>=0?save.avatar:"") }) });
   WX.setUserCloudStorage({ KVDataList:kv, fail:function(){} });
+}
+
+/* 托管数据是好友榜唯一的原料：以前只在通关那一刻写一次，
+   好友进来玩两把没通关、或者中途退出，就一条数据都没有，
+   主域读好友榜自然是空的（现象就是"好友明明进来了，榜上全是空位"）。
+   这里改成"进游戏/每局结束/打开好友榜"都补一次，15 秒节流防止刷接口。 */
+let upScoreAt=0;
+function uploadScoreSoon(){
+  if(Date.now()-(upScoreAt||0)<15000) return;
+  upScoreAt=Date.now();
+  uploadScore();
 }
 
 function shareScore(){
@@ -6273,6 +6287,13 @@ function rankFetchGo(mode,attempt){
     });
 }
 
+/* 头像字段只接受三种：内置预设 p0~p7、云存储 fileID、https 网络图。
+   其它一律清空，避免把本地临时路径传到榜上变成破图。 */
+function avatarValue(a){
+  const s=String(a||"");
+  return (presetId(s)>=0||s.slice(0,8)==="cloud://"||/^https?:\/\//i.test(s))?s:"";
+}
+
 /* 提交：一个 uid 只留一行（微信端由云函数按 openid 覆盖，网页端按 objectId 覆盖）
    判重看「星数 + 最快用时」而不是抓鱼数：星星涨了、用时缩短了都要上榜 */
 function rankSubmit(force){
@@ -6296,7 +6317,7 @@ function rankSubmit(force){
     const d=cloudDb();
     const payload={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
         star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo,
-        avatar:(function(){ const a=String(save.avatar||""); return (presetId(a)>=0||a.slice(0,8)==="cloud://"||/^https?:\/\//i.test(a))?a:""; })(),
+        avatar:avatarValue(save.avatar),
         at:Date.now() };
     if(!d||!rankDbUsable()){ done({}); return; }
     const col=d.collection(RANK_DB_COL);
@@ -6736,6 +6757,9 @@ function openRank(){
   Scene="rank"; rankT=0; rankSent=false; rankEmpty=0;
   rankInit();
   Rank.tab = rankMode() ? 0 : (WX&&WX.getOpenDataContext ? 1 : 0);
+  /* 看榜前先把自己的托管数据补一遍：自己刚打完的那局可能是几分钟前的事，
+     好友榜只认托管数据，不补就会出现"我有成绩但榜上没我/好友看不到我" */
+  uploadScoreSoon();
   rankCacheLoad();   /* 先把上次的成绩铺出来，网络慢也不至于白屏 */
   rankFetch(true);
 }
@@ -6994,6 +7018,7 @@ function applyWxProfile(u,silent,fromBtn){
   const finish=function(){
     save.authWx=1;
     persist();
+    uploadScore();          /* 昵称头像一落地就写进托管数据，好友立刻能看到 */
     rankSubmit(true); rankFetch(true);
     if(Scene==="gate"){
       leaveGate();
@@ -7488,7 +7513,7 @@ function drawRankFriends(x,y,w,h,dt){
     ready=!!(sc&&sc.width);
     const rr3=saveRecText();
     const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),
-      me:{ n:String(save.nick||"我"), st:rr3.starSum, sec:rr3.timeSum, fish:rr3.catches, done:rr3.done, a:(presetId(save.avatar)>=0?save.avatar:"") },
+      me:{ n:String(save.nick||"我"), st:rr3.starSum, sec:rr3.timeSum, fish:rr3.catches, done:rr3.done, a:avatarValue(save.avatar) },
       w:w,h:h,dpr:DPR};
     /* 关键：面板尺寸/缩放进阶一变就重发。以前只在 rankSent 为 false 时发过一次，
        开放数据域还按旧尺寸排版，主域又把画布缩放铺满，结果行被放大、右侧信息被切掉 */
@@ -7611,6 +7636,7 @@ function boot(){
   rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
   /* 没拿到微信资料就先别上榜：别让榜上先冒出个"抓鱼小猫123"的占位名 */
   if(!IS_WECHAT || hasWxProfile()) rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
+  if(IS_WECHAT && hasWxProfile()) uploadScoreSoon();  /* 托管数据先写好，好友榜才看得见你 */
   /* 云端存档：换手机或清缓存后，把进度拉回来。延迟 600ms，先让首屏出来再拉，
      拉到且比本地新才覆盖（本地没存档时一律采纳）。 */
   if(IS_WECHAT && RANK_CFG.env){

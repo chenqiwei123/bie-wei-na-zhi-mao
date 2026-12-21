@@ -44,6 +44,7 @@ function persist(){ env.persisted++; }
 function toast(t){ env.toasted.push(String(t)); }
 function rankSubmit(){ env.submitted++; }
 function rankFetch(){ env.fetched++; }
+function uploadScore(){ env.uploaded = (env.uploaded || 0) + 1; }
 function netAvatarImg(u){ env.netAvatars.push(String(u)); }
 function secNick(v, cb){ cb(true, v); }
 ${code}
