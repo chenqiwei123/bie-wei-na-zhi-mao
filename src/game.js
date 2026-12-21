@@ -3748,7 +3748,7 @@ let saveHadLocal=false;
 function defaultSave(){
   return { bones:20, catSkin:"orange", foodSkin:"fish", catAct:"",
     uid:"", nick:"", ranked:0,
-    avatar:"", avatarPath:"", nickSet:0,
+    avatar:"", avatarPath:"", nickSet:0, authWx:0,
     stars:{}, chapterGift:{}, maxLevel:1, level:1, muted:false, places:0, tut:0,
     owned:{cat:["orange"],fish:["fish"],act:[]},
     times:{}, crownWeek:0, voiceOff:{},
@@ -3772,6 +3772,7 @@ function loadSave(){
   if(!save.avatar) save.avatar="";
   if(!save.avatarPath) save.avatarPath="";
   if(!save.nickSet) save.nickSet=0;
+  if(!save.authWx) save.authWx=0;   /* 1 = 昵称头像来自微信授权（唯一来源） */
   /* 旧皮肤已下架：统一迁移到唯一外观，避免出现不存在的 id */
   if(save.catSkin!=="orange") save.catSkin="orange";
   if(save.foodSkin!=="fish") save.foodSkin="fish";
@@ -6739,14 +6740,121 @@ function openRank(){
   rankFetch(true);
 }
 
-/* ===================== 资料面板：昵称 + 头像 ===================== */
+/* ===================== 微信资料门禁：没有昵称和头像不给开局 ===================== */
+/* 产品规则（2026-12-21）：游戏内的昵称与头像只能来自微信授权，
+   不提供相册选图、内置预设头像、自定义改名。
+   首次进入必须完成一次授权（硬门禁，不可关闭）；
+   之后只能在资料面板点「一键更新」重新授权。 */
+function hasWxProfile(){
+  return !!(save.authWx===1 && save.nick);
+}
+function canWxBtn(){
+  return !!(IS_WECHAT && HOST.api && typeof HOST.api.createUserInfoButton==="function");
+}
+/* 微信在 2022-10 之后可能只回匿名资料，这时没有真实昵称可用。
+   为了不把人堵在门外，用「微信用户+uid 尾号」当昵称、用微信给的默认头像当头像，
+   仍然算"微信授权来的资料"，但界面上一句自定义入口都不给。 */
+function wxAnonNick(){
+  const tail=String(save.uid||"").replace(/[^0-9a-z]/gi,"").slice(-4)||"0000";
+  return "微信用户"+tail;
+}
+let gateMsg="";          /* 门禁里的状态提示（失败原因等） */
+
+function openGate(){
+  if(!IS_WECHAT||hasWxProfile()) return;   /* 抖音/支付宝/网页没有微信资料，不设门禁 */
+  Scene="gate";
+  gateMsg="";
+  Sfx.openPanel();
+}
+function leaveGate(){
+  if(Scene!=="gate") return;
+  destroyProfBtn();
+  Sfx.unlock();
+  if(!save.tut){ startTut(); return; }     /* 授权完接着走新手教学 */
+  Scene="home";
+}
+
+function drawGate(dt){
+  HITS.length=0;
+  drawHome(dt);                        /* 背景沿用首页，别让人以为进了另一个 App */
+  HITS.length=0;                       /* 首页的所有按钮全部作废：这是硬门禁 */
+  /* 背景压成暖米色而不是灰黑：避免后面那些"看似能点"的首页按钮露出深色块 */
+  ctx.fillStyle="rgba(246,234,214,.95)"; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="rgba(20,14,10,.10)"; ctx.fillRect(0,0,W,H);
+
+  const cw=Math.min(W-40,400), ch=372, cx=(W-cw)/2, cy=Math.max(SAFE_ON?SAFE.top+8:20,(H-ch)/2);
+  uiCard(cx,cy,cw,ch);
+
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="900 "+Math.min(21,Math.round(cw*.058))+"px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText("先用微信昵称和头像",cx+cw/2,cy+34);
+  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.5)";
+  ctx.fillText("本游戏只使用微信资料，不支持自定义",cx+cw/2,cy+56);
+
+  /* 头像展示位：授权前是灰色问号圈，授权后立刻变成微信头像 */
+  const s=84, ax=cx+cw/2-s/2, ay=cy+72;
+  const gotWx=(save.authWx===1);
+  if(gotWx&&(save.avatar||save.nick)) drawUserAvatar(save.avatar,String(save.nick||"?").slice(0,1),ax,ay,s,true);
+  else{
+    ctx.save();
+    ctx.beginPath(); ctx.arc(ax+s/2,ay+s/2,s/2,0,TAU);
+    ctx.fillStyle="#EFE4D2"; ctx.fill();
+    ctx.lineWidth=3; ctx.strokeStyle="rgba(36,28,24,.22)"; ctx.stroke();
+    ctx.font="900 30px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText("?",ax+s/2,ay+s/2+1);
+    ctx.restore();
+  }
+
+  /* 昵称行 */
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="900 15px "+FONT; ctx.fillStyle=gotWx?P.ink:"rgba(36,28,24,.45)";
+  ctx.fillText(fitText(String(gotWx?(save.nick||""):"还没授权"),cw-60,"900 15px "+FONT),cx+cw/2,cy+178);
+
+  /* 一键授权按钮：真正会弹微信确认框的是盖在上面的原生按钮 */
+  const bw=Math.min(cw-64,252), bh=48, bx=cx+(cw-bw)/2, by=cy+198;
+  if(canWxBtn()){
+    uiBtn("一键使用微信昵称和头像",bx,by,bw,bh,function(){},true);
+    const sr=uiToScreen(bx-3,by-3,bw+6,bh+6);
+    placeProfBtn(sr.x,sr.y,sr.w,sr.h,"一键使用微信昵称和头像");
+  }else{
+    destroyProfBtn();
+    uiBtn("一键使用微信昵称和头像",bx,by,bw,bh,function(){
+      Sfx.step();
+      toast("当前微信版本不支持授权，请升级微信后再进游戏",3);
+    },true);
+  }
+
+  /* 状态/说明 */
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="800 10.5px "+FONT;
+  if(gateMsg){
+    ctx.fillStyle="#C0472A";
+    ctx.fillText(fitText(gateMsg,cw-56,"800 10.5px "+FONT),cx+cw/2,by+bh+22);
+  }else{
+    ctx.fillStyle="rgba(36,28,24,.5)";
+    ctx.fillText("点一下，微信会弹确认框",cx+cw/2,by+bh+22);
+  }
+  ctx.fillStyle="rgba(36,28,24,.42)";
+  ctx.fillText("授权只用于在本游戏里显示你的昵称和头像",cx+cw/2,by+bh+42);
+
+  /* 页脚：告知之后怎么改 */
+  const fy=cy+ch-30;
+  ctx.save();
+  ctx.beginPath(); rr(ctx,cx+14,fy-16,cw-28,1.5,1); ctx.fillStyle="rgba(36,28,24,.10)"; ctx.fill();
+  ctx.restore();
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+  ctx.fillText("授权后可随时在排行榜「资料」里一键更新",cx+cw/2,fy+4);
+}
+
+/* ===================== 资料面板：只读展示 + 一键更新 ===================== */
 let profileFrom="home";
 
 function openProfile(from){
+  if(!hasWxProfile()){ openGate(); return; }   /* 还没授权就先过门禁 */
   profileFrom=from||"home";
   Scene="profile";
   Sfx.openPanel();
-  silentWxProfile();      /* 授权过的话先把微信昵称头像填上 */
 }
 function closeProfile(toRank){
   persist();
@@ -6759,16 +6867,16 @@ function drawProfile(dt){
   HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
   ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
 
-  const cw=Math.min(W-40,400), ch=496, cx=(W-cw)/2, cy=Math.max(SAFE_ON?SAFE.top+8:24,(H-ch)/2);
+  const cw=Math.min(W-40,400), ch=376, cx=(W-cw)/2, cy=Math.max(SAFE_ON?SAFE.top+8:24,(H-ch)/2);
   /* 点卡片外面就是关闭：先注册，命中检测从后往前找，卡片里的按钮永远比它优先 */
   HITS.push({x:0,y:0,w:W,h:H,fn:function(){ Sfx.back(); closeProfile(false); }});
   uiCard(cx,cy,cw,ch);
 
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 "+Math.min(20,Math.round(cw*.055))+"px "+FONT; ctx.fillStyle=P.ink;
-  ctx.fillText("让好友认出你",cx+cw/2,cy+30);
+  ctx.fillText("我的微信资料",cx+cw/2,cy+30);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-  ctx.fillText("挑一张头像、起个名字，好友一眼认出你",cx+cw/2,cy+50);
+  ctx.fillText("只使用微信昵称和头像 · 不支持自定义",cx+cw/2,cy+50);
 
   /* 右上角关闭键：以前只有底部一行灰色小字，用户找不到出口 */
   const ks=30, kx=cx+cw-ks-12, ky=cy+10;
@@ -6784,106 +6892,48 @@ function drawProfile(dt){
   ctx.restore();
   HITS.push({x:kx-8,y:ky-8,w:ks+16,h:ks+16,fn:function(){ Sfx.back(); closeProfile(false); }});
 
-  /* 大头像 */
-  const s=82, ax=cx+cw/2-s/2, ay=cy+62;
+  /* 大头像：只读，点它不会弹任何选择器 */
+  const s=86, ax=cx+cw/2-s/2, ay=cy+68;
   drawUserAvatar(save.avatar,String(save.nick||"猫").slice(0,1),ax,ay,s,true);
-  /* 右下角小相机徽标 */
-  ctx.save();
-  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-9,14,0,TAU);
-  ctx.fillStyle=P.orange; ctx.fill();
-  ctx.lineWidth=2.5; ctx.strokeStyle=P.ink; ctx.stroke();
-  ctx.beginPath(); ctx.arc(ax+s-8,ay+s-9,5,0,TAU);
-  ctx.fillStyle="#FFF6E8"; ctx.fill();
-  ctx.restore();
-  HITS.push({x:ax-6,y:ay-6,w:s+12,h:s+12,fn:function(){ Sfx.step(); pickAvatar(); }});
 
-  /* 微信自 2022-10 起对小游戏只返回匿名头像（主域 createUserInfoButton、
-     开放数据域 getUserInfo 都一样），拿不到真实微信头像。所以这里直接走相册：
-     点一下立刻弹出选图，用户在自己的相册里挑微信头像即可，不再空等 3 秒多。 */
-  const bw=Math.min(cw-88,236), bh=38, bx=cx+(cw-bw)/2, by=ay+s+16;
-  /* 微信端叠一个原生「用微信头像和昵称」授权按钮：小游戏只有它会弹微信资料授权，
-     canvas 里画不了，只能把原生按钮盖在同一位置（点了它才算用户主动授权）。 */
-  const wxBtn=!!(IS_WECHAT&&HOST.api&&typeof HOST.api.createUserInfoButton==="function");
-  if(wxBtn){
-    uiBtn("用微信头像和昵称",bx,by,bw,bh,function(){},true);
+  /* 昵称：同样只读 */
+  const ny=ay+s+20;
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="900 16px "+FONT; ctx.fillStyle=P.ink;
+  ctx.fillText(fitText(String(save.nick||"微信用户"),cw-56,"900 16px "+FONT),cx+cw/2,ny);
+  ctx.font="800 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
+  ctx.fillText("来自微信授权",cx+cw/2,ny+16);
+
+  /* 唯一动作：一键更新。原生按钮盖在同一位置，只有它才能弹微信确认框。 */
+  const bw=Math.min(cw-64,252), bh=44, bx=cx+(cw-bw)/2, by=ny+34;
+  if(canWxBtn()){
+    uiBtn("一键更新微信昵称和头像",bx,by,bw,bh,function(){},true);
     const sr=uiToScreen(bx-3,by-3,bw+6,bh+6);
-    placeProfBtn(sr.x,sr.y,sr.w,sr.h);
+    placeProfBtn(sr.x,sr.y,sr.w,sr.h,"一键更新微信昵称和头像");
   }else{
     destroyProfBtn();
-    uiBtn("用微信头像",bx,by,bw,bh,function(){ Sfx.step(); grabWechatAvatar(); },true);
+    uiBtn("一键更新微信昵称和头像",bx,by,bw,bh,function(){
+      Sfx.step(); toast("当前微信版本不支持授权，请升级微信",3);
+    },true);
   }
-
-  /* 相册兜底：微信不给授权时，用这一步换个真头像 */
   ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
-  const altTxt="或从相册选一张";
-  const atw=ctx.measureText(altTxt).width;
-  ctx.fillText(altTxt,cx+cw/2,by+bh+13);
-  HITS.push({x:cx+cw/2-atw/2-12,y:by+bh+5,w:atw+24,h:24,fn:function(){ Sfx.step(); pickAvatar(); }});
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
+  ctx.fillText("点一次会把微信最新的昵称和头像同步过来",cx+cw/2,by+bh+16);
 
-  /* 预设头像一排：不碰任何权限也一定能换头像，微信不授权时这就是主路径 */
-  const ps=Math.min(32,Math.floor((cw-70)/8)), pgap=7;
-  const ptotal=PRESETS.length*ps+(PRESETS.length-1)*pgap;
-  const px0=cx+(cw-ptotal)/2, py0=by+bh+44;
-  for(let i=0;i<PRESETS.length;i++){
-    const ix=px0+i*(ps+pgap);
-    drawPresetAvatar(i,ix,py0,ps);
-    const cur=presetId(save.avatar)===i;
-    if(cur){
-      ctx.save(); ctx.beginPath(); ctx.arc(ix+ps/2,py0+ps/2,ps/2+2.5,0,TAU);
-      ctx.lineWidth=3; ctx.strokeStyle=P.orange; ctx.stroke(); ctx.restore();
-    }
-    HITS.push({x:ix-3,y:py0-3,w:ps+6,h:ps+6,fn:(function(k){ return function(){ Sfx.step(); setPresetAvatar(k); }; })(i)});
-  }
-
-  /* 昵称 */
-  const ny=by+bh+104;
-  ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
-  ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
-  const nw=64, nh=23, nx=cx+cw/2-nw/2, nyy=ny+13;
-  ctx.save(); ctx.beginPath(); rr(ctx,nx,nyy,nw,nh,7);
-  ctx.fillStyle="rgba(36,28,24,.06)"; ctx.fill();
-  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.28)"; ctx.stroke();
-  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.6)";
-  ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillText("改昵称",nx+nw/2,nyy+nh/2+0.5); ctx.restore();
-  HITS.push({x:nx,y:nyy,w:nw,h:nh,fn:function(){ Sfx.step(); rankRename(); }});
-
-  /* 主按钮 */
-  uiBtn("保存并上榜",cx+26,cy+ch-146,cw-52,44,function(){
-    save.nickSet=1; save.nick=save.nick||("抓鱼小猫"+randi(100,999)); persist();
-    save.avatar=save.avatar||""; persist();
-    Sfx.unlock(); toast("资料已保存，榜上见");
-    closeProfile(true);
-  },true);
-
-  /* 内容安全说明 + 一键重置（审核要求：违规内容能被及时清理） */
-  ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
-  const resetTxt="昵称头像会做内容检查 · 重置资料";
-  const rtw=ctx.measureText(resetTxt).width;
-  ctx.fillText(resetTxt,cx+cw/2,cy+ch-84);
-  HITS.push({x:cx+cw/2-rtw/2-8,y:cy+ch-95,w:rtw+16,h:22,fn:function(){ Sfx.step(); resetProfile(); }});
-
-  /* 先不设了：换成能看见的描边按钮，不再是一行灰色小字 */
-  const qw=Math.min(cw-56,208), qh=34, qx=cx+(cw-qw)/2, qy=cy+ch-52;
+  /* 底部分隔线：只读面板，不放保存/重置/相册这类会改资料的动作 */
   ctx.save();
-  ctx.beginPath(); rr(ctx,qx,qy,qw,qh,qh*.5);
-  ctx.fillStyle="rgba(36,28,24,.05)"; ctx.fill();
-  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.24)"; ctx.stroke();
-  ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.62)";
-  ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillText("先不设了",qx+qw/2,qy+qh/2+0.5);
+  ctx.beginPath(); rr(ctx,cx+14,cy+ch-56,cw-28,1.5,1); ctx.fillStyle="rgba(36,28,24,.10)"; ctx.fill();
   ctx.restore();
-  HITS.push({x:qx,y:qy,w:qw,h:qh,fn:function(){ Sfx.back(); closeProfile(false); }});
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
+  ctx.fillText("点右上角 × 或空白处关闭",cx+cw/2,cy+ch-34);
 }
 
-/* 一键重置：把昵称头像恢复成默认，用于清理不合规内容 */
+/* 一键重置：清掉授权态，下次进来重新走门禁（内容违规时的兜底） */
 function resetProfile(){
-  save.nick="抓鱼小猫"+randi(100,999); save.nickSet=0;
+  save.nick=""; save.nickSet=0; save.authWx=0;
   save.avatar=""; save.avatarPath=""; persist();
-  toast("资料已重置，可以重新设置");
+  toast("资料已重置，请重新授权微信昵称和头像");
   rankSubmit(true); rankFetch(true);
 }
 
@@ -6904,30 +6954,69 @@ function uiToScreen(x,y,w,h){
   return { x:x*k, y:y*k, w:w*k, h:h*k };
 }
 
-function placeProfBtn(x,y,w,h){
+function placeProfBtn(x,y,w,h,label){
   const api=HOST.api;
   if(!api||typeof api.createUserInfoButton!=="function"){ destroyProfBtn(); return; }
+  const txt=label||"一键使用微信昵称和头像";
   if(profBtn&&profBtnRect&&Math.abs(profBtnRect.x-x)<1&&Math.abs(profBtnRect.y-y)<1
-    &&Math.abs(profBtnRect.w-w)<1&&Math.abs(profBtnRect.h-h)<1) return;
+    &&Math.abs(profBtnRect.w-w)<1&&Math.abs(profBtnRect.h-h)<1&&profBtnRect.t===txt) return;
   destroyProfBtn();
   try{
-    profBtn=api.createUserInfoButton({ type:"text", text:"用微信头像和昵称", withCredentials:false,
+    profBtn=api.createUserInfoButton({ type:"text", text:txt, withCredentials:false,
       style:{ left:x, top:y, width:w, height:h, lineHeight:h, backgroundColor:"#E8763C",
         color:"#FFF6E8", textAlign:"center", fontSize:15, borderRadius:12 }});
-    profBtnRect={x:x,y:y,w:w,h:h};
+    profBtnRect={x:x,y:y,w:w,h:h,t:txt};
     profBtn.onTap(function(res){
       const u=(res&&res.userInfo)||null;
-      const nick=String((u&&u.nickName)||"");
-      const av=String((u&&u.avatarUrl)||"");
       destroyProfBtn();
-      if(nick&&!/微信用户/.test(nick)){ applyWxProfile(u); return; }
-      /* 只回了匿名资料：微信没给昵称也没给头像。点头像按钮的人要的是头像，
-         别再空转去弹改名键盘，直接把相册打开，让这一步有结果 */
-      if(av&&/^https?:\/\//i.test(av)){ applyWxProfile(u); return; }
-      toast("微信只回了匿名资料，头像从相册挑一张最快",3);
-      setTimeout(function(){ pickAvatar(); },700);
+      applyWxProfile(u,false,true);
     });
   }catch(e){ destroyProfBtn(); }
+}
+
+/* 把微信资料落到存档。这是昵称和头像的唯一来源：
+   没有相册、没有预设、没有改名，用户点一次就完事。 */
+function applyWxProfile(u,silent,fromBtn){
+  const nick=String((u&&u.nickName)||"");
+  const av=String((u&&u.avatarUrl)||"");
+  const realNick=!!nick&&!/^微信用户/.test(nick);
+  const hasAv=/^https?:\/\//i.test(av);
+  if(!nick&&!av){
+    gateMsg="微信没有返回资料，请再点一次";
+    if(!silent) toast("微信没有返回资料，请再点一次",3);
+    return;
+  }
+  gateMsg="";
+  const applyAv=function(){
+    if(!hasAv) return;
+    if(save.avatar!==av){ save.avatar=av; save.avatarPath=""; netAvatarImg(av); }
+  };
+  const finish=function(){
+    save.authWx=1;
+    persist();
+    rankSubmit(true); rankFetch(true);
+    if(Scene==="gate"){
+      leaveGate();
+      if(fromBtn) toast("已拿到微信昵称和头像，开抢",2.6);
+    }else if(fromBtn){
+      toast("已更新成微信最新的昵称和头像",2.6);
+    }
+  };
+  if(!realNick){
+    /* 微信只给匿名资料：昵称用「微信用户+uid尾号」、头像用微信给的默认图。
+       仍然算微信授权来的资料，但不提供任何自定义入口。 */
+    save.nick=wxAnonNick(); save.nickSet=1;
+    applyAv(); finish();
+    if(!silent&&fromBtn) toast("微信只回了默认资料，已用「"+save.nick+"」",3);
+    return;
+  }
+  secNick(nick,function(pass,out){
+    /* 昵称通不过内容检查也不能停顿：换成匿名昵称，头像照落，人继续往下走 */
+    save.nick=pass?(out||nick):wxAnonNick();
+    save.nickSet=1;
+    applyAv(); finish();
+    if(!silent&&fromBtn&&!pass) toast("微信昵称没通过内容检查，已用「"+save.nick+"」",3);
+  },true);   /* true：微信账号自带资料，只过本地词根表，不调云函数 */
 }
 
 /* ===== 读微信昵称头像（官方小游戏流程） =====
@@ -6973,55 +7062,19 @@ function wxProfileFlow(api,cb){
   gate();
 }
 
-/* 把微信资料落到存档：昵称过内容检查，头像存 https 链接直接按网络图渲染 */
-function applyWxProfile(u,silent){
-  const nick=String((u&&u.nickName)||"");
-  const av=String((u&&u.avatarUrl)||"");
-  const hasNick=!!nick&&!/^微信用户/.test(nick);
-  const hasAv=/^https?:\/\//i.test(av);
-  if(!hasNick&&!hasAv) return;
-  /* 头像：微信给的就是 https 链接，存下来即可。以前这里绕开放数据域共享画布再落盘，
-     但小游戏没有 canvasToTempFilePath，必然失败，用户就表现为“点了没头像”。 */
-  const applyAv=function(){
-    if(!hasAv) return;
-    if(save.avatar!==av){
-      save.avatar=av; save.avatarPath=""; persist();
-      netAvatarImg(av);
-    }
-    rankSubmit(true); rankFetch(true);
-  };
-  if(!hasNick){                       /* 只有头像没有昵称（或昵称是匿名的） */
-    applyAv();
-    if(!silent) toast("已用上微信头像",2.6);
-    return;
-  }
-  secNick(nick,function(pass,out){
-    if(!pass){
-      if(!silent) toast("微信昵称通不过内容检查，自己起一个吧",2.8);
-      applyAv();                      /* 昵称不合规也别把头像一起丢掉 */
-      return;
-    }
-    save.nick=out||nick; save.nickSet=1;
-    applyAv();
-    if(!silent){
-      toast(hasAv?"已用上微信头像和昵称":"昵称已更新，头像挑个预设或从相册选一张",3);
-    }
-  },true);   /* true：微信账号自带资料，只过本地词根表，不调云函数 */
-}
-
-/* 进资料面板时悄悄读一次：已经授权过的老玩家不用再点按钮 */
+/* 已授权后的静默刷新：进资料面板时顺手同步一次微信最新资料，
+   只在已经授权过（authWx=1）时执行，没授权一律走门禁，不偷偷写资料 */
 function silentWxProfile(){
   const api=HOST.api;
-  if(!IS_WECHAT||!api||typeof api.getSetting!=="function"||typeof api.getUserInfo!=="function") return;
+  if(!IS_WECHAT||!api||save.authWx!==1) return;
+  if(typeof api.getSetting!=="function"||typeof api.getUserInfo!=="function") return;
   api.getSetting({
     success:function(s){
       if(!(s&&s.authSetting&&s.authSetting["scope.userInfo"]===true)) return;
       api.getUserInfo({
         success:function(r){
           const u=(r&&(r.userInfo||r))||null;
-          if(save.nickSet) return;      /* 自己改过名字就不覆盖 */
-          /* 昵称是匿名的但头像还是 https 链接时也要接住，所以交给 applyWxProfile 自己判断 */
-          applyWxProfile(u,true);
+          applyWxProfile(u,true,false);
         }
       });
     }
@@ -7529,7 +7582,7 @@ function update(dt){
 
 function render(dt){
   HITS.length=0;
-  if(Scene!=="profile") destroyProfBtn();   /* 离开资料面板就收回原生授权按钮 */
+  if(Scene!=="profile" && Scene!=="gate") destroyProfBtn();   /* 离开资料/门禁就收回原生授权按钮 */
   if(ctx.setTransform) ctx.setTransform(UISCALE,0,0,UISCALE,0,0); else ctx.scale(UISCALE,UISCALE);
   ctx.clearRect(0,0,W,H);
   const sh=Game.shake;
@@ -7543,6 +7596,7 @@ function render(dt){
   else if(Scene==="over") { drawPlay(dt); drawOver(); }
   else if(Scene==="rank") drawRank(dt);
   else if(Scene==="profile"){ if(profileFrom==="rank") drawRank(dt); else drawHome(dt); drawProfile(dt); }
+  else if(Scene==="gate") drawGate(dt);
   else if(Scene==="tut") drawTut(dt);
   else if(Scene==="shop"){ drawHome(dt); drawShop(); }
   else drawHome(dt);
@@ -7555,14 +7609,16 @@ function render(dt){
 function boot(){
   loadSave();
   rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
-  rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
+  /* 没拿到微信资料就先别上榜：别让榜上先冒出个"抓鱼小猫123"的占位名 */
+  if(!IS_WECHAT || hasWxProfile()) rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
   /* 云端存档：换手机或清缓存后，把进度拉回来。延迟 600ms，先让首屏出来再拉，
      拉到且比本地新才覆盖（本地没存档时一律采纳）。 */
   if(IS_WECHAT && RANK_CFG.env){
     setTimeout(function(){
       cloudSavePull(function(took){
         if(!took) return;
-        if(Scene==="profile" && save.nickSet) closeProfile(false);
+        if(Scene==="gate" && hasWxProfile()) leaveGate();      /* 云端带回了微信资料，门禁自动放行 */
+        else if(Scene==="profile" && save.nickSet) closeProfile(false);
         rankSubmit();
       });
     },600);
@@ -7573,11 +7629,23 @@ function boot(){
   Sfx.setMuted(!!save.muted);
   try{ if(WX.setInnerAudioOption) WX.setInnerAudioOption({obeyMuteSwitch:false,mixWithOther:true}); }catch(e){}
   Portal.boot();  initRewardAd();   /* 激励视频提前建实例 + 预载，进失败页时能立刻弹 */
-  if(!save.tut){
+  /* 微信端先过资料门禁：没有微信昵称和头像不许开局。
+     抖音/支付宝/网页没有微信资料接口，直接进教学/首页。 */
+  if(IS_WECHAT && !hasWxProfile()){
+    openGate();
+    setTimeout(function(){
+      const api=HOST.api;
+      if(api&&typeof api.requirePrivacyAuthorize==="function"){
+        try{
+          api.requirePrivacyAuthorize({
+            success:function(){},
+            fail:function(){ gateMsg="需要先同意《用户隐私保护指引》"; }
+          });
+        }catch(e){}
+      }
+    },420);
+  }else if(!save.tut){
     startTut();
-  }else if(!save.avatar && !save.nickSet){
-    /* 还没设过头像/昵称：每次进来问一次，设过就不再打扰 */
-    openProfile("home");
   }
 
   WX.onTouchStart(function(e){

@@ -7,7 +7,7 @@ const root = process.argv[2] || process.cwd();
 const src = fs.readFileSync(path.join(root, "src", "game.js"), "utf8");
 
 const start = src.indexOf("function wxProfileFlow(");
-const end = src.indexOf("/* 把微信资料落到存档");
+const end = src.indexOf("/* 已授权后的静默刷新");
 if (start < 0 || end < 0) { console.log("EXTRACT FAIL", start, end); process.exit(1); }
 const code = src.slice(start, end);
 const factory = new Function(code + "\nreturn wxProfileFlow;");
