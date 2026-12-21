@@ -24,7 +24,7 @@ const pick = (src, from, to) => {
 };
 
 /* 1. uploadScore 写 meta.av 时走 avatarValue，而不是只认预设 */
-const up = pick(main, "function uploadScore()", "let upScoreAt");
+const up = pick(main, "function uploadScore(", "const UP_MIN_GAP");
 ok("uploadScore 存在", !!up);
 ok("meta.av 用 avatarValue", /av:\s*avatarValue\(save\.avatar\)/.test(up));
 ok("不再只认内置预设", !/av:\(presetId\(save\.avatar\)>=0/.test(up));
@@ -35,7 +35,7 @@ ok("avatarValue 放行 https", /https\?:\\\/\\\//.test(avv) || /https\?/.test(av
 
 /* 3. 勤写托管数据：节流函数 + 三个调用点 */
 ok("有 uploadScoreSoon 节流", /function uploadScoreSoon\(\)/.test(main));
-ok("节流有间隔判断", /Date\.now\(\)-\(upScoreAt\|\|0\)<15000/.test(main));
+ok("节流有间隔判断", /const UP_MIN_GAP=2000;/.test(main) && /gap>=UP_MIN_GAP/.test(main), "1.9.4 起改成 2 秒最小间隔 + 排队补写");
 ok("失败局也写托管数据", /function endMatch[\s\S]{0,400}uploadScoreSoon\(\)/.test(main));
 ok("打开好友榜前补写", /function openRank[\s\S]{0,400}uploadScoreSoon\(\)/.test(main));
 ok("启动时补写（有资料才写）", /hasWxProfile\(\)\) uploadScoreSoon\(\)/.test(main));

@@ -1362,7 +1362,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.9.3","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6905},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":330,"h":330,"gy":253},"land":{"x":346,"y":8,"w":330,"h":330,"gy":236},"cheer":{"x":684,"y":8,"w":330,"h":330,"gy":290},"idle":{"x":8,"y":346,"w":293,"h":294,"gy":249},"yawn":{"x":309,"y":346,"w":292,"h":294,"gy":249},"runB":{"x":609,"y":346,"w":249,"h":214,"gy":186},"runA":{"x":8,"y":648,"w":253,"h":205,"gy":185},"leap":{"x":269,"y":648,"w":277,"h":199,"gy":172},"crouch":{"x":554,"y":648,"w":281,"h":168,"gy":153}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.9.4","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6905},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":330,"h":330,"gy":253},"land":{"x":346,"y":8,"w":330,"h":330,"gy":236},"cheer":{"x":684,"y":8,"w":330,"h":330,"gy":290},"idle":{"x":8,"y":346,"w":293,"h":294,"gy":249},"yawn":{"x":309,"y":346,"w":292,"h":294,"gy":249},"runB":{"x":609,"y":346,"w":249,"h":214,"gy":186},"runA":{"x":8,"y":648,"w":253,"h":205,"gy":185},"leap":{"x":269,"y":648,"w":277,"h":199,"gy":172},"crouch":{"x":554,"y":648,"w":281,"h":168,"gy":153}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -4048,34 +4048,47 @@ function fmtSec(s){
    抖音 / 支付宝的广告位 ID 与微信不通用，各自申请后填到对应分支 */
 const AD_UNIT_ID = IS_WECHAT ? "adunit-895fb314628131c2" : "";
 
-function uploadScore(){
+function uploadScore(retried){
   if(!WX.setUserCloudStorage) return;
   const r=saveRecText();
   const now=Math.floor(Date.now()/1000);
   /* best=星星数（好友榜主排序），time=累计最快用时秒数，meta=昵称/关卡/鱼/头像。
      头像这里以前只放内置预设，预设取消之后永远写空串，好友那头就只能看到首字，
-     所以改成照 avatarValue 的规则直传 https 头像。 */
+     所以改成照 avatarValue 的规则直传 https 头像。
+     lv 是当前关卡进度：星星涨了但卡在同一关时，好友也能看出你在往前走。 */
   const kv=[
     { key:"best", value:JSON.stringify({ wxgame:{ score:r.starSum, update_time:now } }) },
     { key:"time", value:JSON.stringify({ wxgame:{ score:r.timeSum, update_time:now } }) },
-    { key:"meta", value:JSON.stringify({ nick:save.nick||"", done:r.done, combo:r.combo, fish:r.catches,
+    { key:"meta", value:JSON.stringify({ nick:save.nick||"", done:r.done, lv:ownLevel(), combo:r.combo, fish:r.catches,
         av:avatarValue(save.avatar) }) }
   ];
-  /* 写失败以前完全静默：好友那边永远看不到你，自己这边也拿不到任何线索 */
+  /* 写失败以前完全静默：好友那边永远看不到你，自己这边也拿不到任何线索。
+     失败补一次：托管数据是好友榜唯一的原料，一次抖动就整局白打。 */
   WX.setUserCloudStorage({ KVDataList:kv, fail:function(e){
     errLog("托管数据写入失败："+String((e&&(e.errMsg||e.message))||""));
+    if(!retried) setTimeout(function(){ uploadScore(true); },3000);
   } });
 }
 
-/* 托管数据是好友榜唯一的原料：以前只在通关那一刻写一次，
-   好友进来玩两把没通关、或者中途退出，就一条数据都没有，
-   主域读好友榜自然是空的（现象就是"好友明明进来了，榜上全是空位"）。
-   这里改成"进游戏/每局结束/打开好友榜"都补一次，15 秒节流防止刷接口。 */
-let upScoreAt=0;
+/* 当前关卡进度（1..LEVEL_N）：榜单和托管数据都用它，别再各算一套 */
+function ownLevel(){
+  return clamp((save.maxLevel||1)|0,1,LEVEL_N);
+}
+
+/* 托管数据是好友榜唯一的原料：以前按 15 秒节流写，刚打完的一局要等十几秒
+   好友才看得到，看起来就像"没同步"。现在改成成绩一变就写，只留 2 秒最小间隔
+   压住接口频率，并且间隔内来新请求会排队补写，最后一次一定落库。 */
+const UP_MIN_GAP=2000;
+let upScoreAt=0, upScorePendT=0;
+function flushScoreUpload(){ upScoreAt=Date.now(); uploadScore(); }
 function uploadScoreSoon(){
-  if(Date.now()-(upScoreAt||0)<15000) return;
-  upScoreAt=Date.now();
-  uploadScore();
+  const gap=Date.now()-(upScoreAt||0);
+  if(gap>=UP_MIN_GAP){ flushScoreUpload(); return; }
+  if(upScorePendT) return;                 /* 已经在排队，别叠一堆定时器 */
+  upScorePendT=setTimeout(function(){
+    upScorePendT=0;
+    flushScoreUpload();
+  },UP_MIN_GAP-gap+16);
 }
 
 function shareScore(){
@@ -6310,6 +6323,40 @@ function rankAgo(ms){
   return Math.round(s/3600)+" 小时前";
 }
 
+/* ===== 手动刷新 =====
+   榜单是"拉"出来的：星星和关卡虽然一有变化就往上写，但别人看到的那张表要靠拉。
+   给一个能自己按的刷新，并且一次刷新之后锁 30 秒，别让连点把云开发打爆。 */
+const RANK_CD_KEY="bfmcat_refreshat";
+const RANK_REFRESH_CD=30000;
+let rankRefreshAt=(function(){
+  try{ return +WX.getStorageSync(RANK_CD_KEY)||0; }catch(e){ return 0; }
+})();
+function rankRefreshCd(){
+  return Math.max(0,RANK_REFRESH_CD-(Date.now()-(rankRefreshAt||0)));
+}
+function rankRefreshManual(){
+  if(!rankMode() && Rank.tab===0){ Sfx.back(); toast("在线榜还没开通"); return; }
+  const cd=rankRefreshCd();
+  if(cd>0){ Sfx.back(); toast("刷新太勤了，"+Math.ceil(cd/1000)+" 秒后再来"); return; }
+  if(Rank.tab===0 && Rank.state==="loading" && Date.now()-(Rank.loadingAt||0)<4000){
+    Sfx.back(); toast("正在拉最新排名，稍等一下"); return;
+  }
+  rankRefreshAt=Date.now();
+  try{ WX.setStorageSync(RANK_CD_KEY,rankRefreshAt); }catch(e){}
+  Sfx.step();
+  /* 刷榜之前先把自己刚打的成绩补写上去，否则刷出来的还是"旧的自己" */
+  uploadScoreSoon();
+  if(Rank.tab===1){
+    /* 好友榜的数据在开放数据域里：让它重新问一次微信，而不是复用上一份 */
+    rankSent=false; rankSentAt=0; frErr=""; frWaitT=0;
+    if(IS_WECHAT) askFriendAuth(function(){ rankSent=false; rankSentAt=0; });
+    toast("正在刷新好友成绩");      /* 好友榜没有骨架屏，不给一句话就像点了没反应 */
+  }else{
+    rankFetch(true);
+    toast("正在刷新全服排名");
+  }
+}
+
 function rankFetch(force){
   const mode=rankMode();
   if(!mode) return;
@@ -6431,8 +6478,10 @@ function avatarValue(a){
 function rankSubmit(force){
   const mode=rankMode();
   if(!mode) return;
-  const r=saveRecText(), s=(save.catches||0);
-  const stamp=r.starSum+":"+r.timeSum;
+  const r=saveRecText(), s=(save.catches||0), lv=ownLevel();
+  /* 判重把关卡进度也算进去：只推了一关（星数没涨）也要立刻上墙，
+     否则"闯关数实时更新"就变成只在自己手机上更新 */
+  const stamp=r.starSum+":"+r.timeSum+":"+lv;
   if(!force && stamp===(save.rankStamp||"")) return;
   const done=function(res){
     save.rankStamp=stamp; save.ranked=s; persist();
@@ -6449,6 +6498,7 @@ function rankSubmit(force){
     const d=cloudDb();
     const payload={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
         star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo,
+        lv:lv, done:r.done,
         avatar:avatarValue(save.avatar),
         at:Date.now() };
     if(!d||!rankDbUsable()){ done({}); return; }
@@ -6469,6 +6519,11 @@ function rankSubmit(force){
               : (payload.score||0)>(cur.score||0));
         const patch={ name:payload.name };
         if(payload.avatar) patch.avatar=payload.avatar;
+        /* 关卡进度只增不减：它和"成绩"是两回事，星数没涨也得把新关卡写上，
+           否则好友看到的永远是上次提交时的进度 */
+        const lvNow=Math.max(lv,(cur.lv||0));
+        if(lvNow!==(cur.lv||0)) patch.lv=lvNow;
+        if((r.done||0)>(cur.done||0)) patch.done=r.done;
         if(better){
           patch.star=payload.star; patch.sec=payload.sec; patch.score=payload.score;
           patch.fish=payload.fish; patch.combo=payload.combo; patch.at=payload.at;
@@ -6481,7 +6536,8 @@ function rankSubmit(force){
   }
   if(mode==="cloud"){
     cloudCall({ op:"submit", uid:save.uid, name:save.nick||"抓鱼小猫",
-        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:"") },
+        score:s, star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo, lv:lv, done:r.done,
+        avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:"") },
       function(err,res){
         if(!err && res && res.ok) done(res);
       });
@@ -7507,7 +7563,9 @@ function drawRank(dt){
 
   const ty=cy+chh+12, th=34;
   const crown=crownReady();
-  const tabsW=crown?(cw-64):cw;
+  /* 右侧留出 40 给"刷新"：榜单是拉出来的，得给用户一个自己能按的入口 */
+  const rw2=40, rgap=8;
+  const tabsW=cw-rw2-rgap-(crown?70:0);
   const tw=(tabsW-6)/2;
   drawTab(cx,ty,tw,th,"全服榜",Rank.tab===0,function(){
     if(!rankMode()){ Sfx.step(); toast("在线榜还没开通"); return; }
@@ -7518,7 +7576,7 @@ function drawRank(dt){
     if(IS_WECHAT) askFriendAuth(function(){ rankSent=false; rankSentAt=0; });
   });
   if(crown){
-    const bw2=cw-tabsW-6, bx2=cx+tabsW+6;
+    const bw2=64, bx2=cx+tabsW+6;
     HITS.push({x:bx2,y:ty,w:bw2,h:th,fn:function(){ claimCrown(); }});
     ctx.save(); ctx.beginPath(); rr(ctx,bx2,ty,bw2,th,th*.5);
     const grd=ctx.createLinearGradient(bx2,ty,bx2,ty+th);
@@ -7530,6 +7588,36 @@ function drawRank(dt){
     ctx.fillText("领奖",bx2+bw2/2,ty+th/2+1);
     ctx.restore();
   }
+
+  /* ---- 刷新按钮 ----
+     三个状态：冷却中显示剩余秒数（点它只提示，不发请求）、
+     请求中显示旋转弧、空闲显示"刷新"。 */
+  (function(){
+    const rx=cx+cw-rw2, ry=ty;
+    const cd=rankRefreshCd();
+    const busy=(Rank.tab===0 && Rank.state==="loading");
+    ctx.save();
+    ctx.beginPath(); rr(ctx,rx,ry,rw2,th,10);
+    ctx.fillStyle= cd>0?"rgba(36,28,24,.05)":(busy?"rgba(232,118,60,.10)":"rgba(232,118,60,.16)");
+    ctx.fill();
+    ctx.lineWidth=2;
+    ctx.strokeStyle= cd>0?"rgba(36,28,24,.18)":"rgba(232,118,60,.52)";
+    ctx.stroke();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    if(busy && !cd){
+      const a0=(Game.t*3.4)%TAU;
+      ctx.beginPath(); ctx.arc(rx+rw2/2,ry+th/2,8.5,a0,a0+TAU*.7);
+      ctx.lineWidth=2.4; ctx.lineCap="round"; ctx.strokeStyle="rgba(206,92,42,.9)"; ctx.stroke();
+    }else if(cd>0){
+      ctx.font="900 11px "+FONT; ctx.fillStyle="rgba(36,28,24,.34)";
+      ctx.fillText(Math.ceil(cd/1000)+"s",rx+rw2/2,ry+th/2+0.5);
+    }else{
+      ctx.font="900 11px "+FONT; ctx.fillStyle="#C0472A";
+      ctx.fillText("刷新",rx+rw2/2,ry+th/2+0.5);
+    }
+    ctx.restore();
+    HITS.push({x:rx,y:ry,w:rw2,h:th,fn:rankRefreshManual});
+  })();
 
   const x=cx, y=ty+th+10, w=cw, h=H-y-72;
   if(Rank.tab===0) drawRankOnline(x,y,w,h,dt);
@@ -7718,16 +7806,16 @@ function drawRankOnline(x,y,w,h,dt){
       }
       ctx.textAlign="center"; ctx.textBaseline="middle";
       if(Rank.stale && Rank.err){
-        /* 网慢/失败但手里有上次数据：直接看，并给一个重试入口 */
+        /* 拉失败了但手里有上次数据：说明这是旧表，别让人误当实时排名 */
         ctx.font="800 9.5px "+FONT; ctx.fillStyle="rgba(200,80,60,.75)";
-        ctx.fillText("离线数据 · "+(Rank.cachedAt?rankAgo(Rank.cachedAt):"刚刚")+" · 点这里重试",x+w/2,y+h-10);
+        ctx.fillText("上次结果 · "+(Rank.cachedAt?rankAgo(Rank.cachedAt):"刚刚")+" · 点这里重试",x+w/2,y+h-10);
         HITS.push({x:x,y:y+h-26,w:w,h:24,fn:function(){ Sfx.step(); rankFetch(true); }});
       }else if(Rank.state==="loading"){
         ctx.font="800 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.35)";
-        ctx.fillText("正在更新…",x+w/2,y+h-10);
+        ctx.fillText(Rank.stale?"下面是上次结果，正在拉最新…":"正在更新…",x+w/2,y+h-10);
       }else{
         ctx.font="700 9.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.30)";
-        ctx.fillText("星星多的靠前 · 同星比谁用时短 · 每局结束自动上传",x+w/2,y+h-10);
+        ctx.fillText("星星多的靠前 · 同星比用时短 · 成绩实时同步",x+w/2,y+h-10);
       }
     }
   }
