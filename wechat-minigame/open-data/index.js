@@ -75,7 +75,7 @@ function load() {
   const done = function () {
     wait--
     if (wait > 0) return
-    try { merge(); draw() } catch (e) {
+    try { merge(); preloadAvatars(); draw() } catch (e) {
       /* 开放数据域的画布接口是精简实现，个别 API 缺失会抛在绘制中途；
          兜住之后至少给一句话，而不是留一块空白让人以为榜坏了 */
       try { console.warn('friend-rank draw failed:', e && (e.message || e)) } catch (e2) {}
@@ -134,6 +134,10 @@ function pickOwn(fromKv, fromHost) {
   return {
     name: b.name || a.name,
     avatar: '',
+    /* 自己的头像链接必须原样带过来：以前这里只合并了分数，av 被丢掉，
+       于是好友榜里"我"那一行永远只剩昵称首字（主域顶部卡片却是有头像的），
+       看起来就像"好友榜头像坏了"。 */
+    av: String((b && b.av) || (a && a.av) || ''),
     star: Math.max(a.star, b.star),
     sec: (a.sec && b.sec) ? Math.min(a.sec, b.sec) : (a.sec || b.sec),
     fish: Math.max(a.fish, b.fish),
@@ -164,6 +168,20 @@ function toRow(p, isSelf) {
 }
 
 function num(v, d) { v = +v; return isFinite(v) ? v : (d || 0) }
+
+/* 榜单里每个人的头像都先排上队：头像多半在第 1 帧后才回来，
+   只给"当前可见行"发请求的话，被钉在榜底/翻出去的人永远不会开始加载。 */
+function preloadAvatars() {
+  for (let i = 0; i < friends.length; i++) {
+    const r = friends[i]
+    const a = String(r.av || '')
+    if (/^https?:\/\//i.test(a)) getAvatar(a)
+    else if (!a || presetId(a) < 0) {
+      const b = String(r.avatar || '')
+      if (/^https?:\/\//i.test(b)) getAvatar(b)
+    }
+  }
+}
 
 function merge() {  const out = friends.slice()
   const me = own || meRow()
@@ -514,7 +532,10 @@ function grabSelfAvatar(size) {
 function getAvatar(url) {
   if (!url) return null
   const hit = avatars[url]
-  if (hit === 'loading' || hit === null || hit === undefined) return null
+  /* 这里曾经写成 hit===undefined 也算"已放弃"，而 undefined 恰恰是"从没请求过"，
+     于是第一帧就判定不可用、后面永远不再发起加载——好友榜所有人（包括自己）
+     都只剩昵称首字。现在只有明确的 'loading' 和失败的 null 才算不可用。 */
+  if (hit === 'loading' || hit === null) return null
   if (hit) return hit
   avatars[url] = 'loading'
   const img = wx.createImage()
@@ -522,11 +543,13 @@ function getAvatar(url) {
   img.onload = function () { avatars[url] = img; draw() }
   /* 微信头像域名偶尔第一次会失败（弱网/域名白名单刚生效），
      直接判死就会永远只剩首字，所以静默重试两次再放弃。 */
-  img.onerror = function () {
+  img.onerror = function (ev) {
     tries++
     if (tries < 3) { setTimeout(function () { try { img.src = url } catch (e) {} }, 700 * tries); return }
     avatars[url] = null
   }
+  /* 挂住不回调的情况（弱网/被限流）也要有出路：4 秒还没回来就允许重试一次 */
+  setTimeout(function () { if (avatars[url] === 'loading' && tries === 0) { try { img.src = url } catch (e) {} } }, 4000)
   img.src = url
   return null
 }

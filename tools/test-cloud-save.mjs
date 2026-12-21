@@ -71,6 +71,18 @@ function makeCtx(rows, opts) {
     RANK_CFG: { env: "cloud1-test" },
     cloudDb: () => (opts.noDb ? null : db),
     persistLocal() { state.localWrites++; },
+    LEVEL_N: 30,
+    /* cloudSaveBody 里用到的统计函数：这里给一份等价实现，保证抽出来的代码能跑 */
+    saveRecText() {
+      const st = (sandbox.save && sandbox.save.stars) || {};
+      const tm = (sandbox.save && sandbox.save.times) || {};
+      let done = 0, starSum = 0, timeSum = 0;
+      for (let n = 1; n <= 30; n++) {
+        if (st[n] > 0) { done++; starSum += st[n]; if (tm[n] > 0) timeSum += tm[n]; }
+      }
+      const s = sandbox.save || {};
+      return { done, starSum, timeSum, plays: s.plays || 0, wins: s.wins || 0, catches: s.catches || 0, combo: s.bestCombo || 0 };
+    },
     save: undefined,
     saveHadLocal: false,
   };
@@ -102,16 +114,20 @@ function makeCtx(rows, opts) {
   ok("记住云端文档 _id 供后续 update", sandbox.__s.docId === "doc1", sandbox.__s.docId);
 }
 
-/* 2. 本地进度更高 → 绝不覆盖 */
+/* 2. 本地进度更高 → 不吃掉本地进度，但云端独有的关卡要合并进来 */
 {
-  const remote = { uid: "r-uid", maxLevel: 3, stars: { 1: 1 }, bones: 99 };
+  const remote = { uid: "r-uid", maxLevel: 3, stars: { 1: 1, 2: 2 }, bones: 99, times: { 2: 40 } };
   const rows = [{ _id: "doc2", data: JSON.stringify(remote) }];
   const { sandbox } = makeCtx(rows);
-  sandbox.save = { uid: "me", maxLevel: 8, stars: { 1: 3 }, bones: 10 };
+  sandbox.save = { uid: "me", maxLevel: 8, stars: { 1: 3 }, bones: 10, times: { 2: 33 } };
   sandbox.saveHadLocal = true;
   let took = null;
   sandbox.cloudSavePull((t) => (took = t));
-  ok("本地进度更高时不覆盖", took === false && sandbox.save.maxLevel === 8 && sandbox.save.uid === "me", sandbox.save);
+  ok("本地进度更高时按关卡合并、不丢本地星级",
+     sandbox.save.maxLevel === 8 && sandbox.save.stars[1] === 3 && sandbox.save.uid === "me", sandbox.save);
+  ok("云端独有的关卡并进来", sandbox.save.stars[2] === 2, sandbox.save.stars);
+  ok("同关用时取更快的那个", sandbox.save.times[2] === 33, sandbox.save.times);
+  ok("鱼干只增不减", sandbox.save.bones === 99, sandbox.save.bones);
 }
 
 /* 3. 云端进度更高 → 采纳，但鱼干只增不减、本机 uid 不漂移 */

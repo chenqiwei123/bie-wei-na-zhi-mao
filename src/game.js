@@ -273,6 +273,15 @@ const Sfx={
   },
   setMuted(m){ this.muted=m; if(this.master) this.master.gain.value=m?0:0.42;
     try{ CatVoice.setMuted(m); }catch(e){} },
+  /* 切后台 / 来电时把整条音频总线挂起：不挂的话回到前台会有半截尾音卡在喇叭里，
+     而且 iOS 上被系统中断后 WebAudio 会一直 suspended，必须显式 resume 才响 */
+  duck(on){
+    try{
+      if(!this.ctx) return;
+      if(on){ if(this.ctx.state==="running"&&this.ctx.suspend) this.ctx.suspend(); }
+      else{ if(this.ctx.state==="suspended"&&this.ctx.resume) this.ctx.resume(); }
+    }catch(e){}
+  },
   t(){ return this.ctx?this.ctx.currentTime:0; },
   tone(o){
     if(!this.ctx||this.muted) return;
@@ -1565,7 +1574,7 @@ var RIG = (function () {
 
     var w = fr.w * cfg.unit, h = fr.h * cfg.unit;
     var br = Math.sin(t * 2.0);
-    var ph = S.tailPhase || 0;
+    var ph = (S.tailPhase || 0) + (S.tailLag || 0);
     var lean = S.lean || 0;
     var sq = S.squash || 1;
     var c = ctx;
@@ -2100,10 +2109,74 @@ function drawArm(from,tip,w=15,fur=P.orangeL,ink=P.ink,curve=0,noPaw=false){
   c.restore();
 }
 
+/* ===================== 猫的次级动作（阻尼弹簧层） =====================
+ * 为什么之前看着僵：
+ *   1) 目标姿态是**阶跃**的——扑鱼按 dash / push / air / land 四段写死 sx、sy、rot，
+ *      每段一交接，数值瞬间跳到新值，眼睛看到的就是"咔"一下到位；
+ *   2) 待机只有一条正弦推下巴，没有重心、没有预备、没有回稳；
+ *   3) 尾巴相位虽然一直在加，但整图剪切振幅很小，且和身体动作没有耦合。
+ *
+ * 单张位图不能拆骨骼（拆了就会裂，详见 RIG 注释），所以次级动作全部做成
+ * "画面追着目标值跑"：脚本仍给阶跃目标，绘制时用二阶阻尼弹簧去追。
+ * 于是每次换姿态都自然长出一个加速段和回稳段，还顺带解决段落衔接的顿挫。
+ * ==================================================================== */
+const CATV={ ro:0, sx:1, sy:1, tl:0, vro:0, vsx:0, vsy:0, vtl:0, pose:"", idleT:0, look:0, lookV:0 };
+function catVisReset(){
+  CATV.ro=0; CATV.sx=1; CATV.sy=1; CATV.tl=0;
+  CATV.vro=0; CATV.vsx=0; CATV.vsy=0; CATV.vtl=0;
+  CATV.pose=""; CATV.idleT=0; CATV.look=0; CATV.lookV=0;
+}
+/* 二阶阻尼弹簧：K 越大越"硬"，D 用来压住过冲。dt 上限 0.05，保证大卡顿下也不炸。 */
+function catVis(dt,tgt){
+  if(!(dt>0)) dt=0;
+  if(dt>0.05) dt=0.05;
+  const K=185, D=21;
+  const go=function(cur,vel,to){
+    const a=(to-cur)*K-vel*D;
+    const v=vel+a*dt;
+    return [cur+v*dt,v];
+  };
+  let r;
+  r=go(CATV.ro,CATV.vro,tgt.ro||0);         CATV.ro=r[0]; CATV.vro=r[1];
+  r=go(CATV.sx,CATV.vsx,tgt.sx||1);         CATV.sx=r[0]; CATV.vsx=r[1];
+  r=go(CATV.sy,CATV.vsy,tgt.sy||1);         CATV.sy=r[0]; CATV.vsy=r[1];
+  r=go(CATV.tl,CATV.vtl,tgt.tl||0);         CATV.tl=r[0]; CATV.vtl=r[1];
+  /* 换姿态那一记冲量：蹲下去是"往下砸"，伸前爪是"往前窜"，落地是"压实再弹回"。
+     不是加位移，是直接推速度，所以动作永远连续，不会出现第二只猫。 */
+  const pose=tgt.pose||"idle";
+  if(pose!==CATV.pose){
+    if(pose==="crouch"){ CATV.vsy-=2.3; CATV.vsx+=1.0 }
+    else if(pose==="leap"){ CATV.vsx-=1.0; CATV.vsy+=1.3 }
+    else if(pose==="reach"){ CATV.vsx-=1.3; CATV.vro-=0.5 }
+    else if(pose==="land"){ CATV.vsy-=3.0; CATV.vsx+=1.4 }
+    else if(pose==="cheer"){ CATV.vsy+=1.5 }
+    else if((pose==="idle"||pose==="walk")&&CATV.pose){ CATV.vsy-=0.55 }
+    CATV.pose=pose;
+  }
+  /* 待机张望：两个不同周期的慢波叠在一起，看起来像"左看右看"，不是机械摆。
+     偶尔来一次明显的甩头（靠 lookV 冲量），间隔随机。 */
+  if(pose==="idle"||pose==="walk"){
+    CATV.idleT-=dt;
+    if(CATV.idleT<=0){
+      CATV.idleT=rand(2.4,5.2);
+      CATV.lookV+=(chance(.5)?1:-1)*rand(0.9,1.8);
+    }
+  }
+  /* 张望用一个软得多的弹簧：硬弹簧会把冲动立刻吃掉，只剩几毫米的抖 */
+  if(dt>0){
+    const K2=26, D2=6;
+    const a=(0-CATV.look)*K2-CATV.lookV*D2;
+    CATV.lookV+=a*dt;
+    CATV.look+=CATV.lookV*dt;
+  }
+  return CATV;
+}
+
 function drawCatScene(dt){
   const cs=catScale(), cx=catXNow(), gy=catGround();
   const c=Game.cat;
   c.flip=false; c.lean=0;                                  /* 每帧重置，别把上一段的朝向/倾角带过来 */
+  c.tailLag=0;
   Game.poseHold=null;                                      /* 动作帧由调用方重新指定，别残留上一帧 */
 
   if(Game.mode==="perform"){
@@ -2240,11 +2313,13 @@ function drawCatScene(dt){
     /* 接触阴影：没有影子猫会像贴纸一样飘在水线上 */
     ctx.save(); ctx.globalAlpha=.17; ctx.fillStyle="#2E2416";
     ellipse(ctx,cx,P.y+1.5*cs,42*cs*(P.sx||1),6.5*cs); ctx.fill(); ctx.restore();
+    const PV=catVis(dt,{ro:(P.rot||0),sx:(P.sx||1),sy:(P.sy||1),tl:0,pose:(P.pose||"run")});
     ctx.save();
     ctx.translate(cx,P.y);
-    ctx.scale(cs*(P.sx||1),cs*(P.sy||1));
-    if(P.rot) ctx.rotate(P.rot);
+    ctx.scale(cs*PV.sx,cs*PV.sy);
+    if(PV.ro) ctx.rotate(PV.ro);
     c.flip=(P.fishX<P.x);                                  /* 始终面朝要扑的那条鱼 */
+    c.tailLag=PV.tl;
     drawCat(c,save.catSkin);
     ctx.restore();
     c.airLegs=null;
@@ -2262,15 +2337,24 @@ function drawCatScene(dt){
   sgr.addColorStop(1,"rgba(46,36,22,0)");
   ctx.save(); ctx.fillStyle=sgr;
   ellipse(ctx,cx+ax,gy+1.5*cs,shw,shw*.17); ctx.fill(); ctx.restore();
+  /* 次级动作：脚本给阶跃目标，画面用弹簧追，于是自带加速段与回稳段 */
+  const V=catVis(dt,{
+    ro:(act&&act.rot)?act.rot:0,
+    sx:1, sy:(act&&act.sy)?act.sy:1,
+    tl:0, pose:(act&&act.pose)?act.pose:(walking?"walk":"idle")
+  });
+  /* 呼吸单独走正弦，不进弹簧：慢波被弹簧追会掉振幅，反而不像在喘气 */
+  const breath=(act||walking)?1:(1+0.017*Math.sin(Game.t*2.05));
   ctx.save();
   ctx.translate(cx+ax,gy+bob+ay);
   ctx.scale(cs,cs);
   c.flip=pt?(pt.face<0):false;                             /* 走动/停下都保持面朝的方向 */
-  c.lean=act?act.lean
+  c.lean=(act?act.lean
        :(walking?(pt.face*.05+Math.sin(pt.stride)*.035)   /* 走动：身体轻微前后晃 */
-                :(Math.sin(Game.t*1.25)*.10));            /* 停下：左右张望 */
-  c.squash=act?act.sy
-       :(walking?(1+Math.sin(pt.stride*2)*.022):1);       /* 步态：一压一伸 */
+                :(Math.sin(Game.t*.83)*.12+Math.sin(Game.t*.37+1.7)*.05)))  /* 待机：两个慢波叠出"左看右看" */
+       + V.ro + V.look*.09;
+  c.squash=V.sy*breath;                                    /* 步态压伸 + 呼吸 + 落地回弹都在这一条上 */
+  c.tailLag=V.tl+V.look*.55;                               /* 甩头时尾巴跟着扫一下 */
   if(act){
     if(act.tilt!=null) c.headTilt=act.tilt;
     Game.poseHold=act.pose;
@@ -3677,6 +3761,7 @@ function startLevel(lv){
   Scene="play";
   persist();
   Portal.start();
+  track("lv_start",{lv:lv});
   CatVoice.play("mrrp",0.9);          /* 开局：它仰头跟你打个招呼，像在说"又来抢啊" */
   /* 新机制说明已放进开局横幅，不再额外弹 toast 叠字 */
 }
@@ -3727,17 +3812,18 @@ function finishPerform(){
   Game.resStars=stars; Game.resGain=gain; Game.resFirst=first; Game.resGift=gift; Game.resCombo=comboBonus;
   uploadScore();
   rankSubmit();
+  track("lv_clear",{lv:lv,star:stars,sec:sec,first:first?1:0,combo:Game.maxCombo||0});
   Native.gcSubmit(save.catches||0);
   Sfx.step();
   CatVoice.play("purr",1);            /* 通关了：它认输，呼噜着蹭你 */
 }
 
-function endMatch(reason){
-  if(Game.mode!=="play") return;
+function endMatch(reason){if(Game.mode!=="play") return;
   Game.mode="over"; Game.overReason=reason; Game.tug=null;
   Scene="over";
   Native.gcSubmit(save.catches||0);
   uploadScoreSoon();                   /* 没通关也要在好友榜留个位，不然好友永远看不到你 */
+  track("lv_fail",{lv:Game.level||1,reason:String(reason||""),caught:Game.caught||0,combo:save.bestCombo||0});
   Sfx.fail(); setMood("smug",2);
   CatVoice.play("yowl",1);             /* 你没抢够：它拖长音抗议，比单纯嘲笑更有戏 */
   Portal.stop(); Portal.midgame();
@@ -3795,7 +3881,7 @@ function persist(){
    所以同一微信账号换设备、清缓存，拉回来的天然就是自己那一行，
    不同账号天然隔离，不需要把 openid 传到前端。 */
 const SAVE_DB_COL="saves";
-let cloudDocId="", cloudSaveT=0, cloudSaving=false;
+let cloudDocId="", cloudSaveT=0, cloudSaving=false, cloudRetry=0;
 /* 存档集合没建好时同样进冷却，别每次启动都去撞一次 */
 let saveDbDead=0;
 function saveDbUsable(){ return Date.now()-(saveDbDead||0)>10*60*1000; }
@@ -3823,25 +3909,82 @@ function cloudSavePull(cb){
         let remote=null;
         try{ remote=typeof row.data==="string"?JSON.parse(row.data):row.data; }catch(e){}
         if(!remote||typeof remote!=="object"){ if(cb) cb(false); return; }
-        /* 只在「本机根本没有存档」或「云端进度严格更高」时采纳。
-           否则一律保住本地：宁可丢云端，也不能把正在玩的进度盖回去。 */
-        const take=!saveHadLocal || progressOf(remote)>progressOf(save);
+        /* 以前是"要么全用云端、要么全保本地"，跨设备时会把另一台机器上多打的
+           关卡和鱼干直接丢掉。现在逐关合并：星取大、用时取小、鱼干只增、
+           关卡取远，身份（昵称头像）只认授权的那个。这样两台设备越玩越齐。 */
+        const before=JSON.stringify(save);
+        const take=!saveHadLocal || progressOf(remote)>0;
         if(!take){ if(cb) cb(false); return; }
-        const keepUid=save.uid||"";               /* 本机身份不变，排行榜「我」不漂移 */
-        remote.uid=keepUid||remote.uid||"";
-        if((save.bones||0)>(remote.bones||0)) remote.bones=save.bones;  /* 鱼干只增不减 */
-        if(!remote.stars) remote.stars={};
-        if(!remote.times) remote.times={};
-        if(!remote.chapterGift) remote.chapterGift={};
-        if(!remote.voiceOff) remote.voiceOff={};
-        if(!remote.owned) remote.owned={cat:["orange"],fish:["fish"],act:[]};
-        save=remote;
+        save=mergeSave(save,remote);
         persistLocal();
-        if(cb) cb(true);
+        if(cb) cb(JSON.stringify(save)!==before);
       },
       fail:function(e){ saveDbMark(e); if(cb) cb(false); }
     });
   }catch(e){ if(cb) cb(false); }
+}
+
+/* 本地与云端存档合并：所有"只会变好"的字段按最优取，身份按授权来源取 */
+function mergeSave(local,remote){
+  const out=Object.assign({},local||{});
+  const A=local||{}, B=remote||{};
+  const numMax=function(a,b){ return Math.max(+a||0,+b||0) };
+  if(!out.uid) out.uid=B.uid||"";
+  out.maxLevel=Math.max(1,numMax(A.maxLevel,B.maxLevel));
+  out.bones=numMax(A.bones,B.bones);                     /* 鱼干只增不减 */
+  out.places=Math.max(numMax(A.places,B.places), (out.maxLevel||1)-1);
+  out.plays=numMax(A.plays,B.plays);
+  out.wins=numMax(A.wins,B.wins);
+  out.catches=numMax(A.catches,B.catches);
+  out.bestCombo=numMax(A.bestCombo,B.bestCombo);
+  out.totalHits=numMax(A.totalHits,B.totalHits);
+  out.crownWeek=numMax(A.crownWeek,B.crownWeek);
+  out.stars=Object.assign({},B.stars||{},A.stars||{});
+  for(const k in (B.stars||{})) out.stars[k]=numMax((A.stars||{})[k],B.stars[k]);
+  out.times={};
+  const ts=Object.assign({},B.times||{},A.times||{});
+  for(const k in ts) out.times[k]=+ts[k]||0;
+  for(const k in (B.times||{})){
+    const a=+(A.times||{})[k]||0, b=+B.times[k]||0;
+    out.times[k]=(a&&b)?Math.min(a,b):(a||b);            /* 单关最快用时取小 */
+  }
+  /* 章节奖励 / 已购 / 静音偏好取并集，别因为换设备丢掉买过的东西 */
+  out.chapterGift=Object.assign({},A.chapterGift||{});
+  for(const k in (B.chapterGift||{})) out.chapterGift[k]=out.chapterGift[k]||B.chapterGift[k];
+  out.voiceOff=Object.assign({},A.voiceOff||{});
+  for(const k in (B.voiceOff||{})) out.voiceOff[k]=out.voiceOff[k]||B.voiceOff[k];
+  const own=function(a,b){
+    const r={};
+    for(const t in (a||{})) r[t]=(a[t]||[]).slice();
+    for(const t in (b||{})){
+      r[t]=r[t]||[];
+      for(const id of (b[t]||[])) if(r[t].indexOf(id)<0) r[t].push(id);
+    }
+    return r;
+  };
+  out.owned=own(A.owned,B.owned);
+  /* 昵称头像：只有"来自微信授权"的那份能覆盖，手输的旧昵称不许顶掉授权资料 */
+  if(B.authWx && !A.authWx){ out.nick=B.nick||A.nick||""; out.avatar=B.avatar||""; out.authWx=1; }
+  if(!out.nick) out.nick=B.nick||"";
+  if(!out.avatar) out.avatar=B.avatar||"";
+  if(A.nickSet||B.nickSet) out.nickSet=1;
+  return out;
+}
+
+/* 云端要存的这份"可查询快照"：不光存一整坨 JSON，关键字段单列出来，
+   后台数据面板能直接看人数/关卡分布，不用写脚本解 JSON */
+function cloudSaveBody(){
+  const rec=saveRecText();
+  const st=save.stars||{}, tm=save.times||{};
+  const progress=[];
+  for(let n=1;n<=LEVEL_N;n++){
+    if(st[n]) progress.push([n, st[n]||0, tm[n]||0]);
+  }
+  return { data:JSON.stringify(save), at:Date.now(),
+    lv:save.maxLevel||1, star:rec.starSum, uid:save.uid||"",
+    nick:save.nick||"", avatar:save.avatar||"", auth:save.authWx?1:0,
+    plays:rec.plays, wins:rec.wins, catches:rec.catches, combo:rec.combo,
+    done:rec.done, timeSum:rec.timeSum, progress:progress };
 }
 function cloudSaveSoon(){
   if(!IS_WECHAT||!RANK_CFG.env) return;
@@ -3853,11 +3996,16 @@ function cloudSavePush(){
   const d=cloudDb();
   if(!d||!saveDbUsable()) return;
   cloudSaving=true;
-  const body={ data:JSON.stringify(save), at:Date.now(),
-    lv:save.maxLevel||1, star:starSumOf(save), uid:save.uid||"",
-    nick:save.nick||"", avatar:save.avatar||"" };
-  const done=function(){ cloudSaving=false; };
-  const bad=function(e){ saveDbMark(e); cloudDocId=""; cloudSaving=false; };
+  const body=cloudSaveBody();
+  const done=function(){ cloudSaving=false; cloudRetry=0; };
+  const bad=function(e){
+    saveDbMark(e); cloudDocId=""; cloudSaving=false;
+    /* 弱网下写失败很常见，别把这一关的成绩就扔了：退避重试两次再放弃 */
+    if(cloudRetry<2 && saveDbUsable()){
+      cloudRetry++;
+      setTimeout(function(){ cloudSavePush(); }, 6000*cloudRetry);
+    }
+  };
   try{
     if(cloudDocId){
       d.collection(SAVE_DB_COL).doc(cloudDocId).update({ data:body,
@@ -3930,8 +4078,10 @@ function uploadScoreSoon(){
 function shareScore(){
   const r=saveRecText();
   const title="我在《不许抢我的鱼》抢到 "+r.catches+" 条鱼，★"+r.starSum+"，来比比？";
-  if(WX.shareAppMessage){ WX.shareAppMessage({ title:title, query:"from=share" }); }
-  else if(!WX) toast("用右上角菜单分享"); else toast("用右上角菜单分享");
+  /* 带上关卡号：好友从卡片点回来能直接落到我这一关，比回首页再找一遍顺手得多 */
+  const q="from=share&lv="+clamp(save.maxLevel||1,1,LEVEL_N);
+  if(WX.shareAppMessage){ WX.shareAppMessage({ title:title, query:q }); track("share",{lv:save.maxLevel||1}); }
+  else toast("用右上角菜单分享");
 }
 
 /* ===================== 网页游戏平台（CrazyGames / itch.io） ===================== */
@@ -4796,7 +4946,7 @@ const HOW_RULES=[
   "抢够目标条数过关（第 1~3 关 6 条，越往后越多）。猫抢走一条扣 3~6 秒。",
   "时间不够可看一次视频补 15 秒，每关一次。",
   "第 5 关起鱼会假跳出，第 7 关起两条前后脚出水，第 10 关起猫爪会佯攻——看着要落，其实没落。",
-  "排行榜分全服榜和好友榜，进去先设头像和昵称，好友才认得出你。",
+  "排行榜分全服榜和好友榜，昵称头像直接用你的微信资料，好友一眼认出你。",
   "猫咪动作在货架里买，点猫就演；声音柜里能单独听 8 段猫叫。"
 ];
 function wrapText(text,maxW,font){
@@ -7551,6 +7701,8 @@ function drawRankFriends(x,y,w,h,dt){
 function update(dt){
   if(Game.paused) return;
   Game.t+=dt;
+  /* 换场景把弹簧能量清零：不然从扑鱼切回首页，猫会带着上一段的过冲先抖一下 */
+  if(Game.visScene!==Scene){ Game.visScene=Scene; if(typeof catVisReset==="function") catVisReset(); }
   if(Game.toastT>0) Game.toastT=Math.max(0,Game.toastT-dt);
   if(Game.timeFlash>0) Game.timeFlash=Math.max(0,Game.timeFlash-dt);
   if(Game.mode==="play"&&(Scene==="play")){
@@ -7630,6 +7782,120 @@ function render(dt){
   drawKb();          /* 昵称输入层压在最上面 */
 }
 
+/* ===================== 平台能力（小游戏必备的生命周期与兜底） =====================
+ * 这些都不影响玩法，但缺了线上就会出现"说不清"的问题：切后台回来没声音、
+ * 来电后 BGM 一直哑、内存告警后头像全变白、发了新版本玩家还在玩旧包、
+ * 分享出去点回来落不进那一关。全部按"能力探测 + try/catch"接，
+ * 哪个平台没有哪个 API 就静默跳过，绝不让它拖垮主循环。
+ * ==================================================================== */
+function track(ev,data){
+  try{ if(WX.reportAnalytics) WX.reportAnalytics(ev,data||{}); }catch(e){}
+}
+/* 本地环形错误日志：线上出问题时，让用户把设置页的"最近错误"截一下就能定位，
+   不用等他把 console 抄下来。最多 6 条、单条 160 字，绝不吃满 storage。 */
+function errLog(msg){
+  try{
+    let arr=[];
+    try{ arr=JSON.parse(WX.getStorageSync("bfmcat_err")||"[]")||[]; }catch(e){ arr=[]; }
+    if(!(arr instanceof Array)) arr=[];
+    arr.push({ t:Date.now(), m:String(msg||"").slice(0,160) });
+    if(arr.length>6) arr=arr.slice(arr.length-6);
+    WX.setStorageSync("bfmcat_err", JSON.stringify(arr));
+  }catch(e){}
+}
+function dropAvatarCache(){
+  try{ for(const k in avImgs) delete avImgs[k]; }catch(e){}
+  try{ for(const k in avLoading) delete avLoading[k]; }catch(e){}
+}
+function initPlatform(){
+  if(!IS_WECHAT) return;
+  const api=HOST.api; if(!api) return;
+
+  /* 1) 常亮：抓鱼要一直盯水面，自动锁屏最打断 */
+  try{ if(api.setKeepScreenOn) api.setKeepScreenOn({ keepScreenOn:true }); }catch(e){}
+
+  /* 2) 前后台。切走就停音、把存档推一次；回来把音频恢复、清掉暂停态 */
+  let backAt=0;
+  try{
+    if(api.onHide) api.onHide(function(){
+      backAt=Date.now();
+      Game.hidden=true;
+      try{ Sfx.duck(true); }catch(e){}
+      cloudSavePush();
+      track("app_hide",{});
+    });
+  }catch(e){}
+  try{
+    if(api.onShow) api.onShow(function(res){
+      Game.hidden=false;
+      if(backAt&&Date.now()-backAt>3000) Game.paused=false;
+      try{ Sfx.duck(false); }catch(e){}
+      /* 分享回流：卡片里带 lv=，点回来直接落那一关（仍然要过资料门禁） */
+      const q=(res&&res.query)||{};
+      if(q.lv&&hasWxProfile()&&(Scene==="home"||Scene==="map")){
+        const lv=clamp(parseInt(q.lv,10)||1,1,save.maxLevel||1);
+        startLevel(lv);
+      }
+      track("app_show",{q:Object.keys(q).join(",")});
+    });
+  }catch(e){}
+
+  /* 3) 音频被打断（来电 / 闹钟 / 别的 App 出声）：先挂起，结束再续 */
+  try{
+    if(api.onAudioInterruptionBegin) api.onAudioInterruptionBegin(function(){
+      Game.audioCut=true;
+      try{ Sfx.duck(true); }catch(e){}
+    });
+  }catch(e){}
+  try{
+    if(api.onAudioInterruptionEnd) api.onAudioInterruptionEnd(function(){
+      Game.audioCut=false;
+      try{ Sfx.duck(false); }catch(e){}
+    });
+  }catch(e){}
+
+  /* 4) 内存告警：只丢网络头像（重下便宜），图集留着（重下最贵） */
+  try{ if(api.onMemoryWarning) api.onMemoryWarning(function(){ dropAvatarCache(); }); }catch(e){}
+
+  /* 5) 断网：成绩先落本机，别让玩家以为是手机卡了 */
+  try{
+    if(api.onNetworkStatusChange) api.onNetworkStatusChange(function(r){
+      if(r&&r.isConnected) return;
+      toast("网络断了，成绩先存本机，联网后自动同步");
+      errLog("network offline");
+    });
+  }catch(e){}
+
+  /* 6) 未捕获异常落本地日志 */
+  try{ if(api.onError) api.onError(function(e){ errLog("error:"+((e&&(e.message||e.errMsg))||e)); }); }catch(e){}
+  try{
+    if(api.onUnhandledRejection) api.onUnhandledRejection(function(e){
+      errLog("reject:"+((e&&e.reason&&(e.reason.message||e.reason))||e));
+    });
+  }catch(e){}
+
+  /* 7) 更新管理：新包下好就提示重启，别让人一直玩旧版本（成绩在云端，重启不丢） */
+  try{
+    if(api.getUpdateManager){
+      const um=api.getUpdateManager();
+      if(um&&um.onUpdateReady){
+        um.onUpdateReady(function(){
+          try{
+            if(um.showModal) um.showModal({
+              title:"有新版本",
+              content:"新版本已经准备好，重启一下就能用，成绩不会丢",
+              showCancel:false,
+              confirmText:"马上重启",
+              success:function(){ if(um.applyUpdate) um.applyUpdate(); }
+            });
+            else if(um.applyUpdate) um.applyUpdate();
+          }catch(e){ if(um.applyUpdate) um.applyUpdate(); }
+        });
+      }
+    }
+  }catch(e){}
+}
+
 /* ===================== 启动 ===================== */
 function boot(){
   loadSave();
@@ -7655,6 +7921,18 @@ function boot(){
   Sfx.setMuted(!!save.muted);
   try{ if(WX.setInnerAudioOption) WX.setInnerAudioOption({obeyMuteSwitch:false,mixWithOther:true}); }catch(e){}
   Portal.boot();  initRewardAd();   /* 激励视频提前建实例 + 预载，进失败页时能立刻弹 */
+  initPlatform();                   /* 生命周期、音频中断、内存告警、更新管理、错误日志 */
+  /* 冷启动就带着分享参数（好友点卡片来的）：资料门禁过了直接落关 */
+  try{
+    const api0=HOST.api;
+    const lo=(api0&&api0.getLaunchOptionsSync)?api0.getLaunchOptionsSync():null;
+    const q0=(lo&&lo.query)||{};
+    if(q0.lv&&hasWxProfile()){
+      setTimeout(function(){
+        startLevel(clamp(parseInt(q0.lv,10)||1,1,save.maxLevel||1));
+      },320);
+    }
+  }catch(e){}
   /* 微信端先过资料门禁：没有微信昵称和头像不许开局。
      抖音/支付宝/网页没有微信资料接口，直接进教学/首页。 */
   if(IS_WECHAT && !hasWxProfile()){
@@ -7685,7 +7963,8 @@ function boot(){
     onTap(x, y);
   });
   if(WX.onShareAppMessage) WX.onShareAppMessage(function(){
-    return {title:"不许抢我的鱼 · 水面抢鱼，我抢到 "+((saveRecText().catches)||0)+" 条了", imageUrl:""};
+    return {title:"不许抢我的鱼 · 水面抢鱼，我抢到 "+((saveRecText().catches)||0)+" 条了",
+            query:"from=menu&lv="+clamp(save.maxLevel||1,1,LEVEL_N), imageUrl:""};
   });
   if(WX.showShareMenu) WX.showShareMenu({withShareTicket:true});
 

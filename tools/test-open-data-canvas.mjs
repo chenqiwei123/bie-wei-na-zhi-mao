@@ -92,7 +92,7 @@ function makeCtx(withDash, withEllipse) {
 }
 
 /* 3. 绘制入口有兜底，单次异常不会炸掉整个榜 */
-chk("done() 里对 draw 包了 try/catch", /try\s*\{\s*merge\(\);\s*draw\(\)\s*\}\s*catch/.test(src));
+chk("done() 里对 draw 包了 try/catch", /try\s*\{\s*[^}]*\bdraw\(\)\s*\}\s*catch/.test(src));
 chk("兜底里有可读文案", /好友榜没画出来/.test(src));
 chk("兜底日志用 warn 不用 error", !/console\.error\s*\(/.test(src));
 
@@ -111,5 +111,38 @@ const drawFn = sliceFn(src, "function draw() {");
 chk("draw() 里重建 dpr 变换", /setTransform\(view\.dpr/.test(drawFn), drawFn.slice(0, 200));
 chk("transform 在 clearRect 之前", drawFn.indexOf("setTransform") < drawFn.indexOf("clearRect"));
 
+/* 6. 头像加载：第一次调用必须真的发起请求。
+   背景：以前 getAvatar 把 avatars[url] === undefined 也当成"已放弃"，
+   而 undefined 恰恰是"从没请求过"，于是第一帧就返回 null、后面永不再加载，
+   好友榜所有人（含自己）都只剩昵称首字。 */
+const getFn = sliceFn(src, "function getAvatar(url) {");
+/* 比对前先去掉注释：注释里正是那句"以前错在哪"的说明，别把它当代码 */
+const getCode = getFn.replace(/\/\*[\s\S]*?\*\//g, "");
+chk("getAvatar 不把 undefined 当已放弃", !/hit\s*===\s*undefined/.test(getCode), getCode.slice(0, 160));
+chk("getAvatar 只挡 loading / null", /hit\s*===\s*'loading'\s*\|\|\s*hit\s*===\s*null/.test(getCode));
+chk("有挂住不回调时的重试", /4000/.test(getFn));
+chk("榜单先给所有人排头像加载", /function preloadAvatars\(\)/.test(src) && /preloadAvatars\(\);/.test(src));
+
+if (getFn) {
+  const st = { created: 0, loads: 0 };
+  const sb = {
+    avatars: {},
+    draw: () => { st.loads++; },
+    setTimeout: () => 0,
+    wx: { createImage() { st.created++; return { src: "", width: 0, onload: null, onerror: null }; } }
+  };
+  vm.createContext(sb);
+  vm.runInContext(getFn, sb);
+  const u = "https://thirdwx.qlogo.cn/mmopen/vi_32/abc/132";
+  const r1 = sb.getAvatar(u);
+  chk("首次调用返回 null 但已发起加载", r1 === null && st.created === 1 && sb.avatars[u] === "loading",
+    { r1, created: st.created, slot: sb.avatars[u] });
+  const r2 = sb.getAvatar(u);
+  chk("loading 期间不重复建 Image", r2 === null && st.created === 1, st.created);
+  sb.avatars[u] = null;
+  const r3 = sb.getAvatar(u);
+  chk("放弃后再进也只返回 null，不新建", r3 === null && st.created === 1, st.created);
+  chk("空 url 直接 null", sb.getAvatar("") === null);
+}
 console.log("\n" + (fail === 0 ? "全部通过" : "有失败") + "：" + pass + " PASS / " + fail + " FAIL");
 process.exit(fail === 0 ? 0 : 1);
