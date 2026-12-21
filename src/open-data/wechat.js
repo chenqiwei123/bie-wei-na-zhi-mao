@@ -13,7 +13,7 @@ const INK = '#241C18'
 const ORANGE = '#E8763C'
 const GOLD = '#C98A1E'
 
-let view = { w: 300, h: 420, dpr: 1, keys: ['best', 'time', 'meta'], nick: '', me: null }
+let view = { w: 300, h: 420, dpr: 1, keys: ['best', 'time', 'meta'], nick: '', me: null, auth: 'unknown' }
 let friends = []        // 好友行（含自己）
 let own = null          // 自己的行
 let avatars = {}        // avatarUrl -> Image | 'loading'
@@ -45,6 +45,8 @@ wx.onMessage(function (msg) {
   view.dpr = msg.dpr || 1
   view.nick = msg.nick || view.nick || ''
   if (msg.me) view.me = msg.me
+  /* 主域拿没拿到 scope.WxFriendInteraction，直接决定这屏该说"没好友"还是"去授权" */
+  if (msg.auth) view.auth = msg.auth
   if (msg.keys && msg.keys.length) view.keys = msg.keys
   if (msg.key) view.keys = [msg.key, 'time', 'meta']
 
@@ -72,9 +74,10 @@ function meRow() {
 function load() {
   const keys = view.keys
   let wait = 2
-  const done = function () {
-    wait--
-    if (wait > 0) return
+  let settled = false
+  const finish = function () {
+    if (settled) return
+    settled = true
     try { merge(); preloadAvatars(); draw() } catch (e) {
       /* 开放数据域的画布接口是精简实现，个别 API 缺失会抛在绘制中途；
          兜住之后至少给一句话，而不是留一块空白让人以为榜坏了 */
@@ -86,7 +89,21 @@ function load() {
       } catch (e3) {}
     }
   }
+  const done = function () {
+    wait--
+    if (wait > 0) return
+    finish()
+  }
   const fail = function () { done() }
+
+  /* 兜底：授权没给的时候微信可能既不 success 也不 fail（授权框在开放数据域里弹不出来），
+     没有这个定时器，面板就永远停在"正在取成绩…"，或者一片空白。 */
+  setTimeout(function () {
+    if (settled) return
+    if (!loadErr && !friends.length) loadErr = '没等到好友数据（可能还没授权）'
+    try { if (wx.postMessage) wx.postMessage({ type: 'frerr', msg: loadErr }) } catch (e) {}
+    finish()
+  }, 2600)
 
   // 好友
   wx.getFriendCloudStorage({
@@ -98,11 +115,15 @@ function load() {
       if (!d.length) {
         try { console.warn('friend-rank: getFriendCloudStorage 返回 0 条，好友可能还没写过托管数据') } catch (e) {}
       }
+      /* 告诉主域"这次通了"，把上一次的失败提示条收掉 */
+      try { if (wx.postMessage) wx.postMessage({ type: 'frok' }) } catch (e3) {}
       done()
     },
     fail: function (e) {
       loadErr = String((e && (e.errMsg || e.message)) || 'getFriendCloudStorage:fail')
       try { console.warn('friend-rank: ' + loadErr) } catch (e2) {}
+      /* 失败原因必须回到主域：只有主域能弹授权框、能拉起设置页 */
+      try { if (wx.postMessage) wx.postMessage({ type: 'frerr', msg: loadErr }) } catch (e4) {}
       done()
     }
   })
@@ -225,10 +246,25 @@ function draw() {
 
   if (!list.length) {
     if (loadErr) {
-      /* 接口失败和"真的没好友"要分开说：不然用户只会觉得榜坏了 */
-      drawText('好友数据没取到', w / 2, h / 2 - 38, 15, 'rgba(36,28,24,.72)', 'center', '900')
-      drawText(loadErr.slice(0, 40), w / 2, h / 2 - 6, 10.5, 'rgba(192,71,42,.9)', 'center', '700')
-      drawText('退出去重进一次，还不行就是关系链接口没开', w / 2, h / 2 + 20, 10.5, 'rgba(36,28,24,.5)', 'center', '700')
+      /* 接口失败和"真的没好友"要分开说：不然用户只会觉得榜坏了。
+         授权没给是最常见的一种（scope.WxFriendInteraction），这种要给"去开启"的话 */
+      const deny = view.auth === 'deny' || /auth|deny|denied|permission|privacy|scope/i.test(loadErr)
+      if (deny) {
+        drawText('还没允许看好友信息', w / 2, h / 2 - 38, 15, 'rgba(36,28,24,.72)', 'center', '900')
+        drawText('点面板下面的橙色条，开启「使用你的微信朋友信息」', w / 2, h / 2 - 12, 10.8, 'rgba(192,71,42,.92)', 'center', '800')
+        drawText('做完这一步，好友的成绩和头像就出来了', w / 2, h / 2 + 14, 10.5, 'rgba(36,28,24,.5)', 'center', '700')
+      } else {
+        drawText('好友数据没取到', w / 2, h / 2 - 38, 15, 'rgba(36,28,24,.72)', 'center', '900')
+        drawText(loadErr.slice(0, 40), w / 2, h / 2 - 6, 10.5, 'rgba(192,71,42,.9)', 'center', '700')
+        drawText('退出去重进一次，还不行就是关系链接口没开', w / 2, h / 2 + 20, 10.5, 'rgba(36,28,24,.5)', 'center', '700')
+      }
+      return
+    }
+    /* 没报错但一条都没有：多半是授权还没给（子域拿不到数据又不报 fail 的那类基础库） */
+    if (view.auth === 'deny' || view.auth === 'unknown') {
+      drawText('好友榜要先允许一项授权', w / 2, h / 2 - 38, 15, 'rgba(36,28,24,.72)', 'center', '900')
+      drawText('允许「使用你的微信朋友信息」之后', w / 2, h / 2 - 8, 12, 'rgba(232,118,60,1)', 'center', '900')
+      drawText('好友的成绩和头像才会显示在这里', w / 2, h / 2 + 16, 11.5, 'rgba(36,28,24,.58)', 'center', '800')
       return
     }
     drawText('好友榜还是空的', w / 2, h / 2 - 34, 15, 'rgba(36,28,24,.72)', 'center', '900')

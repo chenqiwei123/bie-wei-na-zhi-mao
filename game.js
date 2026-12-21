@@ -1362,7 +1362,7 @@ function bezDir(p,t){
   ];
 }
 /* 由 tools/build-art.py 生成，勿手改 */
-var ART_DATA={"version":2,"assetVer":"1.9.1","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
+var ART_DATA={"version":2,"assetVer":"1.9.2","characters":{"cat":{"atlas":"cat-atlas.png","size":[1024,1024],"cols":18,"unit":0.6767},"fish":{"atlas":"fish-atlas.png","size":[1024,128],"cols":14,"unit":0.0}},"frames":{"cat":{"reach":{"x":8,"y":8,"w":337,"h":337,"gy":259},"land":{"x":353,"y":8,"w":337,"h":337,"gy":241},"cheer":{"x":8,"y":353,"w":337,"h":337,"gy":296},"idle":{"x":353,"y":353,"w":299,"h":300,"gy":254},"runB":{"x":660,"y":353,"w":254,"h":219,"gy":191},"runA":{"x":8,"y":698,"w":258,"h":209,"gy":188},"leap":{"x":274,"y":698,"w":282,"h":203,"gy":176},"crouch":{"x":564,"y":698,"w":286,"h":171,"gy":156}},"fish":{"fish0":{"x":8,"y":8,"w":119,"h":96,"gy":90},"fish1":{"x":135,"y":8,"w":119,"h":96,"gy":90},"fish2":{"x":262,"y":8,"w":119,"h":96,"gy":90},"fish3":{"x":389,"y":8,"w":119,"h":96,"gy":90}}}};
 
 
 /* ============================================================
@@ -4061,7 +4061,10 @@ function uploadScore(){
     { key:"meta", value:JSON.stringify({ nick:save.nick||"", done:r.done, combo:r.combo, fish:r.catches,
         av:avatarValue(save.avatar) }) }
   ];
-  WX.setUserCloudStorage({ KVDataList:kv, fail:function(){} });
+  /* 写失败以前完全静默：好友那边永远看不到你，自己这边也拿不到任何线索 */
+  WX.setUserCloudStorage({ KVDataList:kv, fail:function(e){
+    errLog("托管数据写入失败："+String((e&&(e.errMsg||e.message))||""));
+  } });
 }
 
 /* 托管数据是好友榜唯一的原料：以前只在通关那一刻写一次，
@@ -6906,9 +6909,112 @@ function drawRoundAvatar(img,label,x,y,s,fill,ink){
   ctx.restore();
 }
 
+/* ===================== 好友关系授权（scope.WxFriendInteraction） ===================== */
+/* 官方文档两条硬规则决定了这个榜能不能出数据：
+   1) wx.getFriendCloudStorage 需要 scope.WxFriendInteraction（"使用你的微信朋友信息"）授权；
+   2) 该接口只在开放数据域可用，而开放数据域没有 UI，授权框根本弹不出来。
+   所以授权必须在主域先要。1.9.1 及以前从没申请过这个 scope：
+   没授权过时子域拿到空数组、拒绝过时直接进 fail，两种都表现成
+   "榜上只有自己那一行，好友位全空"，界面上还没有一句解释。 */
+const FR_SCOPE="scope.WxFriendInteraction";
+let frAuth="unknown";     /* unknown / ok / deny / na */
+let frWhy="";
+let frAuthAt=0;
+let frAskBusy=false;
+let frErr="";             /* 开放数据域回报的取数失败原因 */
+let frWaitT=0;            /* 好友榜开了多久还没拿到数据（面板尺寸变化会清 rankEmpty，这里单独计） */
+
+/* 子域取数失败会把原因发回来，这里只存不打日志：界面要给出一条能点的出路 */
+(function(){
+  const api=HOST.api;
+  if(!IS_WECHAT||!api||typeof api.onMessage!=="function") return;
+  try{
+    api.onMessage(function(m){
+      if(!m||!m.type) return;
+      if(m.type==="frerr"){ frErr=String(m.msg||"fail").slice(0,60); rankSentAt=0; }
+      /* 子域能取到数据本身就说明授权是通的，别再用主域那个读不准的状态去提示用户 */
+      else if(m.type==="frok"){ frErr=""; frAuth="ok"; }
+    });
+  }catch(e){}
+})();
+
+/* 读授权状态：true 已授权 / false 拒过 / null 没问过（读不到也按没问过处理） */
+function frAuthState(cb){
+  const api=HOST.api;
+  if(!IS_WECHAT||!api||typeof api.getSetting!=="function"){ cb(null); return; }
+  try{
+    api.getSetting({
+      success:function(res){
+        const s=(res&&res.authSetting)||{};
+        cb(s[FR_SCOPE]===true?true:(s[FR_SCOPE]===false?false:null));
+      },
+      fail:function(){ cb(null); }
+    });
+  }catch(e){ cb(null); }
+}
+
+/* 主动要一次授权（未问过时微信会弹官方授权框）；cb(ok) */
+function askFriendAuth(cb){
+  const api=HOST.api;
+  if(!IS_WECHAT||!api){ frAuth="na"; cb&&cb(false); return; }
+  if(frAuth==="ok"){ cb&&cb(true); return; }
+  if(frAskBusy||Date.now()-(frAuthAt||0)<3000){ cb&&cb(false); return; }  /* 防抖，别连着弹 */
+  const finish=function(ok,why){
+    frAskBusy=false; frAuth=ok?"ok":(why?"deny":"unknown"); frWhy=why||"";
+    frAuthAt=Date.now();
+    track("fr_auth",{ ok:ok?1:0, why:String(why||"").slice(0,40) });
+    cb&&cb(ok);
+  };
+  const run=function(){
+    if(typeof api.authorize!=="function"){ finish(false,"这个基础库没有授权接口"); return; }
+    frAskBusy=true;
+    try{
+      api.authorize({ scope:FR_SCOPE,
+        success:function(){ finish(true,""); },
+        fail:function(e){
+          const m=String((e&&(e.errMsg||e.message))||"");
+          /* 开发者工具/老基础库可能压根没有这个 scope：当成"没问过"，别给用户看假的拒绝 */
+          if(/not support|unsupported|invalid scope|scope/i.test(m) && !/deny|denied|拒绝/i.test(m)){ finish(false,""); return; }
+          finish(false, /deny|denied|拒绝/i.test(m)?"你拒绝了「微信朋友信息」授权":("授权没成功："+m.slice(0,40)));
+        }
+      });
+    }catch(e){ finish(false,"授权调用异常"); }
+  };
+  frAuthState(function(v){
+    if(v===true){ frAskBusy=false; frAuth="ok"; frWhy=""; frAuthAt=Date.now(); cb&&cb(true); }
+    else run();
+  });
+}
+
+/* 拒过之后只能去设置页开回来：这是微信的规定，开发者不能再弹授权框 */
+function openFriendSetting(cb){
+  const api=HOST.api;
+  if(!IS_WECHAT||!api||typeof api.openSetting!=="function"){
+    toast("去右上角「…」→ 设置里打开「使用你的微信朋友信息」",3);
+    return;
+  }
+  try{
+    api.openSetting({
+      success:function(res){
+        const s=(res&&res.authSetting)||{};
+        if(s[FR_SCOPE]===true){
+          frAuth="ok"; frWhy=""; rankSent=false; rankSentAt=0;
+          toast("授权好了，好友榜这就刷新",2);
+          cb&&cb(true);
+        }else{
+          toast("还没打开「使用你的微信朋友信息」",2.5);
+        }
+      },
+      fail:function(){ toast("设置页没打开，去右上角「…」→ 设置里找",3); }
+    });
+  }catch(e){ toast("设置页打不开，去右上角「…」→ 设置里找",3); }
+}
+
 function openRank(){
-  Scene="rank"; rankT=0; rankSent=false; rankEmpty=0;
+  Scene="rank"; rankT=0; rankSent=false; rankEmpty=0; frWaitT=0;
   rankInit();
+  /* 进榜先要一次好友授权：榜里的好友数据全靠它 */
+  if(IS_WECHAT) askFriendAuth(function(ok){ if(ok){ rankSent=false; rankSentAt=0; } });
   Rank.tab = rankMode() ? 0 : (WX&&WX.getOpenDataContext ? 1 : 0);
   /* 看榜前先把自己的托管数据补一遍：自己刚打完的那局可能是几分钟前的事，
      好友榜只认托管数据，不补就会出现"我有成绩但榜上没我/好友看不到我" */
@@ -7428,7 +7534,10 @@ function drawRank(dt){
     if(!rankMode()){ Sfx.step(); toast("在线榜还没开通"); return; }
     Sfx.step(); Rank.tab=0; rankFetch(true);
   });
-  drawTab(cx+tw+6,ty,tw,th,"好友榜",Rank.tab===1,function(){ Sfx.step(); Rank.tab=1; rankSent=false; });
+  drawTab(cx+tw+6,ty,tw,th,"好友榜",Rank.tab===1,function(){ Sfx.step(); Rank.tab=1; rankSent=false;
+    /* 切到好友榜才真正需要这份授权，这时候弹框理由最正当 */
+    if(IS_WECHAT) askFriendAuth(function(){ rankSent=false; rankSentAt=0; });
+  });
   if(crown){
     const bw2=cw-tabsW-6, bx2=cx+tabsW+6;
     HITS.push({x:bx2,y:ty,w:bw2,h:th,fn:function(){ claimCrown(); }});
@@ -7654,7 +7763,7 @@ function drawRankOnline(x,y,w,h,dt){
 function drawRankFriends(x,y,w,h,dt){
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
   const sc=odc?odc.canvas:null;
-  rankEmpty+=dt;
+  rankEmpty+=dt; frWaitT+=dt;
   let ready=false, scReset=false;
 
   if(odc){
@@ -7667,13 +7776,13 @@ function drawRankFriends(x,y,w,h,dt){
     }
     ready=!!(sc&&sc.width);
     const rr3=saveRecText();
-    const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),
+    const msg={type:"show",key:"best",keys:["best","time","meta"],nick:String(save.nick||""),auth:frAuth,
       me:{ n:String(save.nick||"我"), st:rr3.starSum, sec:rr3.timeSum, fish:rr3.catches, done:rr3.done, a:avatarValue(save.avatar) },
       w:w,h:h,dpr:DPR};
     /* 关键：面板尺寸/缩放进阶一变就重发。以前只在 rankSent 为 false 时发过一次，
        开放数据域还按旧尺寸排版，主域又把画布缩放铺满，结果行被放大、右侧信息被切掉 */
     const sizeChanged=Math.abs(rankSentW-w)>0.5||Math.abs(rankSentH-h)>0.5||rankSentDpr!==DPR;
-    const sig=[String(save.nick||""),rr3.starSum,rr3.timeSum,rr3.catches,rr3.done,String(save.avatar||"")].join("|");
+    const sig=[String(save.nick||""),rr3.starSum,rr3.timeSum,rr3.catches,rr3.done,String(save.avatar||""),frAuth].join("|");
     const canSend=Date.now()-(rankSentAt||0)>320;
     if(canSend && (!rankSent || sizeChanged || sig!==rankSentSig || (!ready && rankEmpty>0.35))){
       odc.postMessage(msg);
@@ -7698,6 +7807,42 @@ function drawRankFriends(x,y,w,h,dt){
     if(Native.on) HITS.push({x:x,y:y,w:w,h:h,fn:function(){ Sfx.step(); Native.gcShow(); }});
   }
   ctx.restore();
+
+  /* 没授权 / 子域报错 / 子域迟迟不回：整块榜必然是空的，必须在面板里给一条能点的出路，
+     否则用户只会看到"好友都加了却不显示"，还以为游戏坏了。
+     超时那一条是主域自己的兜底：开放数据域遇到授权框弹不出来时可能一句话都不回。 */
+  const frStuck = frWaitT>3.2 && frAuth!=="ok";
+  if(IS_WECHAT && (frAuth==="deny" || frErr || frStuck)){
+    if(frStuck && frAuth!=="deny" && !frErr){
+      ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
+      ctx.fillText("好友成绩还没回来",x+w/2,y+h/2-18);
+      ctx.font="700 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
+      ctx.fillText("多半是「微信朋友信息」还没授权，点下面那条开启",x+w/2,y+h/2+8);
+    }
+    const bh=32, by=y+h-bh-7;
+    ctx.save();
+    ctx.beginPath(); rr(ctx,x+8,by,w-16,bh,10);
+    ctx.fillStyle="rgba(232,118,60,.13)"; ctx.fill();
+    ctx.lineWidth=1.5; ctx.strokeStyle="rgba(232,118,60,.52)"; ctx.stroke();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="800 10.5px "+FONT; ctx.fillStyle="#C0472A";
+    ctx.fillText(frAuth==="deny"?"点这里允许「使用你的微信朋友信息」":"好友数据没取到 · 点这里重新授权",x+w/2,by+bh/2+0.5);
+    ctx.restore();
+    HITS.push({x:x+8,y:by,w:w-16,h:bh,fn:function(){
+      Sfx.step();
+      if(frAuth==="deny"){
+        openFriendSetting(function(){ frErr=""; rankSent=false; rankSentAt=0; });
+        return;
+      }
+      /* 还没问过：先弹官方授权；弹不出来（工具/老库）再去设置页兜底 */
+      askFriendAuth(function(ok){
+        frErr=""; rankSent=false; rankSentAt=0;
+        if(!ok) openFriendSetting(function(){ frErr=""; rankSent=false; rankSentAt=0; });
+      });
+    }});
+  }
+
   ctx.beginPath(); rr(ctx,x,y,w,h,18);
   ctx.lineWidth=3; ctx.strokeStyle=P.ink; ctx.stroke();
 }
