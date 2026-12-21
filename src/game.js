@@ -6295,7 +6295,7 @@ function rankSubmit(force){
     const d=cloudDb();
     const payload={ uid:save.uid, name:save.nick||"抓鱼小猫", score:s,
         star:r.starSum, sec:r.timeSum, fish:r.catches, combo:r.combo,
-        avatar:(presetId(save.avatar)>=0||String(save.avatar||"").slice(0,8)==="cloud://"?save.avatar:""),
+        avatar:(function(){ const a=String(save.avatar||""); return (presetId(a)>=0||a.slice(0,8)==="cloud://"||/^https?:\/\//i.test(a))?a:""; })(),
         at:Date.now() };
     if(!d||!rankDbUsable()){ done({}); return; }
     const col=d.collection(RANK_DB_COL);
@@ -6415,9 +6415,41 @@ function hashStr(s){
   for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; }
   return "h"+(h>>>0).toString(36);
 }
+/* 造图片对象：以前只试 WX.createImage 和全局 Image —— 小游戏适配层压根没有 createImage，
+   全局 Image 也没有，于是恒返回 null，头像（微信的、相册的、云端的）全都画不出来。
+   这里和美术资源用的 newImage() 保持同一套能力探测顺序。 */
 function makeImg(){
-  try{ if(WX.createImage) return WX.createImage(); }catch(e){}
-  try{ if(typeof Image!=="undefined") return new Image(); }catch(e){}
+  const api=(WX&&WX.api)?WX.api:null;
+  const tries=[
+    function(){ return api&&api.createImage?api.createImage():null; },
+    function(){ return (typeof wx!=="undefined"&&wx&&wx.createImage)?wx.createImage():null; },
+    function(){ return (typeof tt!=="undefined"&&tt&&tt.createImage)?tt.createImage():null; },
+    function(){ return (typeof my!=="undefined"&&my&&my.createImage)?my.createImage():null; },
+    function(){ return (cv&&cv.createImage)?cv.createImage():null; },
+    function(){ return (typeof GameGlobal!=="undefined"&&GameGlobal&&GameGlobal.Image)?new GameGlobal.Image():null; },
+    function(){ return (typeof Image!=="undefined")?new Image():null; }
+  ];
+  for(let i=0;i<tries.length;i++){
+    let im=null;
+    try{ im=tries[i](); }catch(e){ im=null; }
+    if(im) return im;
+  }
+  return null;
+}
+
+/* 网络头像（微信头像那种 http(s) 链接）：image 加载网络图不走 downloadFile 域名白名单，
+   直接 createImage 就能画，不需要落盘、不需要配域名。失败就记住 null，别每帧重试。 */
+function netAvatarImg(url){
+  const u=String(url||"");
+  if(!/^https?:\/\//i.test(u)) return null;
+  if(u in avImgs) return avImgs[u];
+  if(avLoading[u]) return null;
+  const img=makeImg();
+  if(!img){ avImgs[u]=null; return null; }
+  avLoading[u]=1;
+  img.onload=function(){ avImgs[u]=img; delete avLoading[u]; };
+  img.onerror=function(){ avImgs[u]=null; delete avLoading[u]; };
+  try{ img.src=u; }catch(e){ avImgs[u]=null; delete avLoading[u]; }
   return null;
 }
 
@@ -6543,7 +6575,13 @@ function drawPresetAvatar(id,x,y,s){
 function drawUserAvatar(a,label,x,y,s,self){
   const pid=presetId(a);
   if(pid>=0){ drawPresetAvatar(pid,x,y,s); return; }
-  const img = self ? (selfAvatarImg()||(String(a||"").slice(0,8)==="cloud://"?rankAvatarImg(a):null))
+  const str=String(a||"");
+  /* 微信头像这类 http(s) 链接：直接按网络图加载，不走云存储那套 */
+  if(/^https?:\/\//i.test(str)){
+    drawRoundAvatar(netAvatarImg(str),label,x,y,s,self?"#F6D8C2":"#E8DDC8",self?"#B4542A":undefined);
+    return;
+  }
+  const img = self ? (selfAvatarImg()||(str.slice(0,8)==="cloud://"?rankAvatarImg(a):null))
     : (a?rankAvatarImg(a):null);
   drawRoundAvatar(img,label,x,y,s,self?"#F6D8C2":"#E8DDC8",self?"#B4542A":undefined);
 }
@@ -6721,7 +6759,9 @@ function drawProfile(dt){
   HITS.length=0;                     /* 遮罩层自己接管点击，别让下面的按钮穿透 */
   ctx.fillStyle="rgba(20,14,10,.52)"; ctx.fillRect(0,0,W,H);
 
-  const cw=Math.min(W-40,400), ch=460, cx=(W-cw)/2, cy=Math.max(24,(H-ch)/2);
+  const cw=Math.min(W-40,400), ch=496, cx=(W-cw)/2, cy=Math.max(SAFE_ON?SAFE.top+8:24,(H-ch)/2);
+  /* 点卡片外面就是关闭：先注册，命中检测从后往前找，卡片里的按钮永远比它优先 */
+  HITS.push({x:0,y:0,w:W,h:H,fn:function(){ Sfx.back(); closeProfile(false); }});
   uiCard(cx,cy,cw,ch);
 
   ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -6729,6 +6769,20 @@ function drawProfile(dt){
   ctx.fillText("让好友认出你",cx+cw/2,cy+30);
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.45)";
   ctx.fillText("挑一张头像、起个名字，好友一眼认出你",cx+cw/2,cy+50);
+
+  /* 右上角关闭键：以前只有底部一行灰色小字，用户找不到出口 */
+  const ks=30, kx=cx+cw-ks-12, ky=cy+10;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(kx+ks/2,ky+ks/2,ks/2,0,TAU);
+  ctx.fillStyle="rgba(36,28,24,.07)"; ctx.fill();
+  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.22)"; ctx.stroke();
+  ctx.lineCap="round"; ctx.lineWidth=2.6; ctx.strokeStyle="rgba(36,28,24,.55)";
+  ctx.beginPath();
+  ctx.moveTo(kx+ks/2-5.5,ky+ks/2-5.5); ctx.lineTo(kx+ks/2+5.5,ky+ks/2+5.5);
+  ctx.moveTo(kx+ks/2+5.5,ky+ks/2-5.5); ctx.lineTo(kx+ks/2-5.5,ky+ks/2+5.5);
+  ctx.stroke();
+  ctx.restore();
+  HITS.push({x:kx-8,y:ky-8,w:ks+16,h:ks+16,fn:function(){ Sfx.back(); closeProfile(false); }});
 
   /* 大头像 */
   const s=82, ax=cx+cw/2-s/2, ay=cy+62;
@@ -6770,7 +6824,7 @@ function drawProfile(dt){
   /* 预设头像一排：不碰任何权限也一定能换头像，微信不授权时这就是主路径 */
   const ps=Math.min(32,Math.floor((cw-70)/8)), pgap=7;
   const ptotal=PRESETS.length*ps+(PRESETS.length-1)*pgap;
-  const px0=cx+(cw-ptotal)/2, py0=by+bh+24;
+  const px0=cx+(cw-ptotal)/2, py0=by+bh+44;
   for(let i=0;i<PRESETS.length;i++){
     const ix=px0+i*(ps+pgap);
     drawPresetAvatar(i,ix,py0,ps);
@@ -6783,7 +6837,7 @@ function drawProfile(dt){
   }
 
   /* 昵称 */
-  const ny=by+bh+84;
+  const ny=by+bh+104;
   ctx.textAlign="center"; ctx.textBaseline="middle";
   ctx.font="900 15px "+FONT; ctx.fillStyle=P.ink;
   ctx.fillText(String(save.nick||"抓鱼小猫"),cx+cw/2,ny);
@@ -6797,7 +6851,7 @@ function drawProfile(dt){
   HITS.push({x:nx,y:nyy,w:nw,h:nh,fn:function(){ Sfx.step(); rankRename(); }});
 
   /* 主按钮 */
-  uiBtn("保存并上榜",cx+26,cy+ch-114,cw-52,42,function(){
+  uiBtn("保存并上榜",cx+26,cy+ch-146,cw-52,44,function(){
     save.nickSet=1; save.nick=save.nick||("抓鱼小猫"+randi(100,999)); persist();
     save.avatar=save.avatar||""; persist();
     Sfx.unlock(); toast("资料已保存，榜上见");
@@ -6809,14 +6863,20 @@ function drawProfile(dt){
   ctx.font="800 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.42)";
   const resetTxt="昵称头像会做内容检查 · 重置资料";
   const rtw=ctx.measureText(resetTxt).width;
-  ctx.fillText(resetTxt,cx+cw/2,cy+ch-56);
-  HITS.push({x:cx+cw/2-rtw/2-8,y:cy+ch-67,w:rtw+16,h:22,fn:function(){ Sfx.step(); resetProfile(); }});
+  ctx.fillText(resetTxt,cx+cw/2,cy+ch-84);
+  HITS.push({x:cx+cw/2-rtw/2-8,y:cy+ch-95,w:rtw+16,h:22,fn:function(){ Sfx.step(); resetProfile(); }});
 
-  /* 稍后再说 */
+  /* 先不设了：换成能看见的描边按钮，不再是一行灰色小字 */
+  const qw=Math.min(cw-56,208), qh=34, qx=cx+(cw-qw)/2, qy=cy+ch-52;
+  ctx.save();
+  ctx.beginPath(); rr(ctx,qx,qy,qw,qh,qh*.5);
+  ctx.fillStyle="rgba(36,28,24,.05)"; ctx.fill();
+  ctx.lineWidth=2; ctx.strokeStyle="rgba(36,28,24,.24)"; ctx.stroke();
+  ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.62)";
   ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font="800 10px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
-  ctx.fillText("下次进来再问我",cx+cw/2,cy+ch-22);
-  HITS.push({x:cx,y:cy+ch-38,w:cw,h:30,fn:function(){ Sfx.back(); closeProfile(false); }});
+  ctx.fillText("先不设了",qx+qw/2,qy+qh/2+0.5);
+  ctx.restore();
+  HITS.push({x:qx,y:qy,w:qw,h:qh,fn:function(){ Sfx.back(); closeProfile(false); }});
 }
 
 /* 一键重置：把昵称头像恢复成默认，用于清理不合规内容 */
@@ -6857,15 +6917,15 @@ function placeProfBtn(x,y,w,h){
     profBtnRect={x:x,y:y,w:w,h:h};
     profBtn.onTap(function(res){
       const u=(res&&res.userInfo)||null;
-      const anon=!u||/微信用户/.test(String(u.nickName||""))||!u.avatarUrl;
+      const nick=String((u&&u.nickName)||"");
+      const av=String((u&&u.avatarUrl)||"");
       destroyProfBtn();
-      if(anon){
-        /* 微信只给匿名资料时别再空转：直接把改名键盘打开，头像走预设/相册 */
-        toast("微信没给真实资料，自己起个名字吧",3);
-        setTimeout(function(){ rankRename(); },650);
-        return;
-      }
-      applyWxProfile(u);
+      if(nick&&!/微信用户/.test(nick)){ applyWxProfile(u); return; }
+      /* 只回了匿名资料：微信没给昵称也没给头像。点头像按钮的人要的是头像，
+         别再空转去弹改名键盘，直接把相册打开，让这一步有结果 */
+      if(av&&/^https?:\/\//i.test(av)){ applyWxProfile(u); return; }
+      toast("微信只回了匿名资料，头像从相册挑一张最快",3);
+      setTimeout(function(){ pickAvatar(); },700);
     });
   }catch(e){ destroyProfBtn(); }
 }
@@ -6913,20 +6973,39 @@ function wxProfileFlow(api,cb){
   gate();
 }
 
-/* 把微信资料落到存档：昵称过内容检查，头像下载压缩后落盘 */
+/* 把微信资料落到存档：昵称过内容检查，头像存 https 链接直接按网络图渲染 */
 function applyWxProfile(u,silent){
   const nick=String((u&&u.nickName)||"");
   const av=String((u&&u.avatarUrl)||"");
-  if(!nick) return;
+  const hasNick=!!nick&&!/^微信用户/.test(nick);
+  const hasAv=/^https?:\/\//i.test(av);
+  if(!hasNick&&!hasAv) return;
+  /* 头像：微信给的就是 https 链接，存下来即可。以前这里绕开放数据域共享画布再落盘，
+     但小游戏没有 canvasToTempFilePath，必然失败，用户就表现为“点了没头像”。 */
+  const applyAv=function(){
+    if(!hasAv) return;
+    if(save.avatar!==av){
+      save.avatar=av; save.avatarPath=""; persist();
+      netAvatarImg(av);
+    }
+    rankSubmit(true); rankFetch(true);
+  };
+  if(!hasNick){                       /* 只有头像没有昵称（或昵称是匿名的） */
+    applyAv();
+    if(!silent) toast("已用上微信头像",2.6);
+    return;
+  }
   secNick(nick,function(pass,out){
     if(!pass){
       if(!silent) toast("微信昵称通不过内容检查，自己起一个吧",2.8);
+      applyAv();                      /* 昵称不合规也别把头像一起丢掉 */
       return;
     }
-    save.nick=out||nick; save.nickSet=1; persist();
-    if(av){ save.avatar=""; save.avatarPath=""; takeWechatAvatar(av); }
-    rankSubmit(true); rankFetch(true);
-    if(!silent) toast("已用上微信头像和昵称");
+    save.nick=out||nick; save.nickSet=1;
+    applyAv();
+    if(!silent){
+      toast(hasAv?"已用上微信头像和昵称":"昵称已更新，头像挑个预设或从相册选一张",3);
+    }
   },true);   /* true：微信账号自带资料，只过本地词根表，不调云函数 */
 }
 
@@ -6940,9 +7019,8 @@ function silentWxProfile(){
       api.getUserInfo({
         success:function(r){
           const u=(r&&(r.userInfo||r))||null;
-          const nick=String((u&&u.nickName)||"");
-          if(!nick||/^微信用户/.test(nick)) return;
           if(save.nickSet) return;      /* 自己改过名字就不覆盖 */
+          /* 昵称是匿名的但头像还是 https 链接时也要接住，所以交给 applyWxProfile 自己判断 */
           applyWxProfile(u,true);
         }
       });
@@ -6960,14 +7038,14 @@ function takeWechatAvatar(url){
   grabWechatAvatar(false);
 }
 
-/* 小游戏主域拿不到真实微信头像（createUserInfoButton 只给匿名数据），
-   但开放数据域还能读到：让它把头像画到共享画布左上角 + 右下角点一颗品红标记，
-   主域按标记判断画好了，再把这 96×96 抓成图片落地、上云。 */
+/* 微信头像兜底：主域拿不到 https 链接时才走这里（开放数据域画共享画布）。
+   注意小游戏没有 canvasToTempFilePath，抓出来的像素没法落盘成文件，
+   所以只用于临时展示；拿不到就直接引导相册，不再空等 3 秒。 */
 let avGrabBusy=false;
 function grabWechatAvatar(autoPick){
   const doPick=function(){ if(autoPick!==false) pickAvatar(); };
   const odc=WX.getOpenDataContext?WX.getOpenDataContext():null;
-  if(!odc||!WX.createCanvas||!WX.canvasToTempFilePath){
+  if(!odc||!WX.createCanvas){
     if(autoPick===false) toast("这台设备取不到微信头像，可以点相册自己选一张",3);
     else doPick();
     return;
@@ -6978,7 +7056,7 @@ function grabWechatAvatar(autoPick){
   odc.postMessage({ type:"selfavatar", size:S });
   let tries=0;
   const retry=function(){
-    if(tries>=10){
+    if(tries>=6){
       avGrabBusy=false;
       toast(autoPick===false?"微信头像没取到，可以点相册自己选一张":"微信头像没取到，从相册选一张",3);
       doPick();
@@ -7056,8 +7134,8 @@ function drawRank(dt){
   const tStar=sv?(+sv.st||0):r.starSum;
   const tFish=sv?(+sv.s||0):r.catches;
   const tSec =sv?(+sv.sec||0):(r.timeSum||0);
-  /* 有自定义头像就画头像，没有才用猫头 chip */
-  if(save.avatar||save.avatarPath) drawUserAvatar(save.avatar,"",cx+12,cy+8,46,true);
+  /* 有自定义头像就画头像，没有才用猫头 chip；网络头像没加载完时先显示名字首字，别留空圆 */
+  if(save.avatar||save.avatarPath) drawUserAvatar(save.avatar,String(save.nick||"我").slice(0,1),cx+12,cy+8,46,true);
   else drawCatChip(cx+34,cy+chh/2,save.catSkin);
 
   const pos=Rank.myRank||rankMyPos();
