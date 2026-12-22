@@ -268,8 +268,9 @@ function draw() {
       return
     }
     drawText('好友榜还是空的', w / 2, h / 2 - 34, 15, 'rgba(36,28,24,.72)', 'center', '900')
-    drawText('把游戏分享给好友，一起抢鱼比星', w / 2, h / 2 - 4, 12.5, 'rgba(36,28,24,.58)', 'center', '800')
-    drawText('自己上榜只需打一关', w / 2, h / 2 + 22, 11.5, 'rgba(36,28,24,.44)', 'center', '700')
+    drawText('微信只返回「也玩过本游戏」的好友', w / 2, h / 2 - 4, 12, 'rgba(36,28,24,.58)', 'center', '800')
+    drawText('你把卡片发过去，好友授权昵称头像就算上榜', w / 2, h / 2 + 14, 10.5, 'rgba(36,28,24,.5)', 'center', '700')
+    drawText('已读到 0 位好友成绩', w / 2, h / 2 + 32, 10, 'rgba(232,118,60,.9)', 'center', '800')
     return
   }
 
@@ -373,7 +374,7 @@ function draw() {
   // 底部：把自己和上一名的差距写在明面上，制造"再打一关就能反超"的冲动
   const me = meInfo
   if (list.length === 1 && list[0].self) {
-    drawText('好友榜现在只有你，分享出去抢鱼', w / 2, tailY, 10.5, 'rgba(36,28,24,.62)', 'center', '800')
+    drawText('好友榜现在只有你 · 已读到 0 位好友成绩', w / 2, tailY, 10.5, 'rgba(36,28,24,.62)', 'center', '800')
   } else if (me && me.rank > maxSlots) {
     /* 差得远还说"再打一关"就假了，按差距给不同说法 */
     const tail = me.gapStar <= 0 ? '追上前面只差一点用时'

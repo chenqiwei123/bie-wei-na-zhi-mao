@@ -4083,6 +4083,12 @@ function fmtSec(s){
    抖音 / 支付宝的广告位 ID 与微信不通用，各自申请后填到对应分支 */
 const AD_UNIT_ID = IS_WECHAT ? "adunit-895fb314628131c2" : "";
 
+/* 好友榜原料链路的两个可观测状态（好友榜面板的"好友看不到你"提示靠它们判断）：
+   frSelfKv  = 开放数据域读到的自己托管数据条数，-1 未知 / 0 没写进去 / n 已写 n 项
+   upScoreState = 主域写托管数据的结果，unknown / ok / fail */
+let frSelfKv = -1;
+let upScoreState = "unknown";
+
 function uploadScore(retried){
   if(!WX.setUserCloudStorage) return;
   const r=saveRecText();
@@ -4099,7 +4105,10 @@ function uploadScore(retried){
   ];
   /* 写失败以前完全静默：好友那边永远看不到你，自己这边也拿不到任何线索。
      失败补一次：托管数据是好友榜唯一的原料，一次抖动就整局白打。 */
-  WX.setUserCloudStorage({ KVDataList:kv, fail:function(e){
+  WX.setUserCloudStorage({ KVDataList:kv,
+    success:function(){ upScoreState="ok"; frSelfKv=kv.length; },
+    fail:function(e){
+    upScoreState="fail";
     errLog("托管数据写入失败："+String((e&&(e.errMsg||e.message))||""));
     if(!retried) setTimeout(function(){ uploadScore(true); },3000);
   } });
@@ -7003,7 +7012,10 @@ let frAskBusy=false;
 let frErr="";             /* 开放数据域回报的取数失败原因 */
 let frWaitT=0;            /* 好友榜开了多久还没拿到数据（面板尺寸变化会清 rankEmpty，这里单独计） */
 
-/* 子域取数失败会把原因发回来，这里只存不打日志：界面要给出一条能点的出路 */
+/* 子域取数失败会把原因发回来，这里只存不打日志：界面要给出一条能点的出路。
+   ⚠ 官方限制：开放数据域不能向主域发送消息，真机上 wx.postMessage 收不到。
+   所以下面的分支只是"万一某天通道开了"的兜底，判断用户是否授权一律用主域自己
+   的 frAuthState（getSetting），不要反着依赖这里。 */
 (function(){
   const api=HOST.api;
   if(!IS_WECHAT||!api||typeof api.onMessage!=="function") return;
@@ -7013,6 +7025,8 @@ let frWaitT=0;            /* 好友榜开了多久还没拿到数据（面板尺
       if(m.type==="frerr"){ frErr=String(m.msg||"fail").slice(0,60); rankSentAt=0; }
       /* 子域能取到数据本身就说明授权是通的，别再用主域那个读不准的状态去提示用户 */
       else if(m.type==="frok"){ frErr=""; frAuth="ok"; }
+      /* 子域回报的"自己托管数据条数"：0 说明好友那边根本看不到我，必须给出重传入口 */
+      else if(m.type==="selfkv"){ frSelfKv=(typeof m.n==="number")?m.n:-1; }
     });
   }catch(e){}
 })();
@@ -7132,6 +7146,9 @@ function leaveGate(){
   if(Scene!=="gate") return;
   destroyProfBtn();
   Sfx.unlock();
+  /* 资料刚到手就立刻写一次托管数据：这是好友能看到你的唯一原料。
+     以前只在启动/结算写，新玩家授权完直接开打、中途退出，好友那边就永远是个空位。 */
+  if(hasWxProfile()){ uploadScoreSoon(); rankSubmit(); }
   if(!save.tut){ startTut(); return; }     /* 授权完接着走新手教学 */
   Scene="home";
 }
@@ -7919,18 +7936,14 @@ function drawRankFriends(x,y,w,h,dt){
   }
   ctx.restore();
 
-  /* 没授权 / 子域报错 / 子域迟迟不回：整块榜必然是空的，必须在面板里给一条能点的出路，
-     否则用户只会看到"好友都加了却不显示"，还以为游戏坏了。
-     超时那一条是主域自己的兜底：开放数据域遇到授权框弹不出来时可能一句话都不回。 */
-  const frStuck = frWaitT>3.2 && frAuth!=="ok";
-  if(IS_WECHAT && (frAuth==="deny" || frErr || frStuck)){
-    if(frStuck && frAuth!=="deny" && !frErr){
-      ctx.textAlign="center"; ctx.textBaseline="middle";
-      ctx.font="800 12.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.55)";
-      ctx.fillText("好友成绩还没回来",x+w/2,y+h/2-18);
-      ctx.font="700 10.5px "+FONT; ctx.fillStyle="rgba(36,28,24,.38)";
-      ctx.fillText("多半是「微信朋友信息」还没授权，点下面那条开启",x+w/2,y+h/2+8);
-    }
+  /* 官方硬限制：开放数据域不能向主域发送消息（只有主域→子域的单向通道）。
+     所以子域那套 frerr/frok 回传在真机上永远收不到，主域不能拿它当判断依据。
+     这里只信主域自己 getSetting 读出来的 frAuth：
+       deny    → 用户明确拒过，给一条能点的"去开启"；
+       unknown → 刚问过还没结果，绝不能弹条——之前那条"超时就提示没授权"的假警报，
+                 就是靠子域回传落空才一直挂着，把好友那一行压住，看着像好友位是空的；
+       ok      → 正常显示，什么都不加。 */
+  if(IS_WECHAT && (frAuth==="deny" || frErr)){
     const bh=32, by=y+h-bh-7;
     ctx.save();
     ctx.beginPath(); rr(ctx,x+8,by,w-16,bh,10);
@@ -7951,6 +7964,27 @@ function drawRankFriends(x,y,w,h,dt){
         frErr=""; rankSent=false; rankSentAt=0;
         if(!ok) openFriendSetting(function(){ frErr=""; rankSent=false; rankSentAt=0; });
       });
+    }});
+  }
+
+  /* 托管数据是好友榜唯一的原料：自己没写进微信，好友那边永远是空位，而且从界面上完全看不出来。
+     判定只认主域自己的写入回执（upScoreState），不掺子域状态——那条通道本来就不通。 */
+  const kvBad = IS_WECHAT && upScoreState==="fail" && frAuth!=="deny" && !frErr;
+  if(kvBad){
+    const bh=32, by=y+h-bh-7;
+    ctx.save();
+    ctx.beginPath(); rr(ctx,x+8,by,w-16,bh,10);
+    ctx.fillStyle="rgba(232,118,60,.13)"; ctx.fill();
+    ctx.lineWidth=1.5; ctx.strokeStyle="rgba(232,118,60,.52)"; ctx.stroke();
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="800 10.5px "+FONT; ctx.fillStyle="#C0472A";
+    ctx.fillText("你的成绩还没传到微信 · 点这里重传（好友才看得到）",x+w/2,by+bh/2+0.5);
+    ctx.restore();
+    HITS.push({x:x+8,y:by,w:w-16,h:bh,fn:function(){
+      Sfx.step();
+      frSelfKv=-1; rankSent=false; rankSentAt=0;
+      uploadScore();
+      toast("正在重传成绩…");
     }});
   }
 

@@ -62,10 +62,18 @@ ok("子域保存 view.auth", /view\.auth = msg\.auth/.test(odc));
 const empty = pick(odc, "if (!list.length) {", "const footer = 26");
 ok("空态区分授权问题", /view\.auth === 'deny'/.test(empty));
 ok("空态给出去开启的指引", /使用你的微信朋友信息/.test(empty));
-ok("真没好友时仍给分享引导", /把游戏分享给好友/.test(empty));
+ok("真没好友时说清为什么", /也玩过本游戏|已读到 0 位好友/.test(empty));
+ok("空态仍给出拉人进来的路", /分享|卡片发过去/.test(empty));
 
-/* 8. 写托管数据失败要留下线索，不能静默 */
-ok("setUserCloudStorage 失败记 errLog", /setUserCloudStorage\(\{ KVDataList:kv, fail:function\(e\)\{[\s\S]{0,120}errLog\(/.test(main));
+/* 8. 写托管数据要留下线索：失败记 errLog + 补写一次，成功要记状态（好友榜诊断条靠它） */
+ok("setUserCloudStorage 失败记 errLog", /setUserCloudStorage\(\{[\s\S]{0,200}fail:function\(e\)\{[\s\S]{0,160}errLog\(/.test(main));
+ok("setUserCloudStorage 成功记 upScoreState", /success:function\(\)\{\s*upScoreState="ok"/.test(main));
+ok("托管状态变量已声明", /let frSelfKv = -1;/.test(main) && /let upScoreState = "unknown";/.test(main));
+ok("主域收 selfkv 回传", /m\.type==="selfkv"[\s\S]{0,80}frSelfKv/.test(main));
+ok("好友榜给出重传入口", /你的成绩还没传到微信/.test(main));
+/* 官方硬限制：开放数据域不能向主域发送消息。所以既不能加回传，也不能靠回传做判断 */
+ok("子域没有依赖回传上报自己", !/reportSelf/.test(odc));
+ok("主域记录了官方单向通道限制", /开放数据域不能向主域发送消息/.test(main));
 
 /* 9. 隐私指引口径：好友信息只用于排行榜，且只来自微信 */
 ok("仍不允许自定义昵称头像", /只使用微信昵称和头像/.test(main));
@@ -73,9 +81,11 @@ ok("仍不允许自定义昵称头像", /只使用微信昵称和头像/.test(ma
 /* 10. 取不到数据不能永远停在"正在取成绩…"：子域超时兜底 + 主域卡住兜底 */
 ok("子域 load 有超时兜底", /setTimeout\(function \(\) \{\s*if \(settled\) return/.test(odc), "2600ms");
 ok("子域超时说清原因", /没等到好友数据/.test(odc));
-ok("主域自己也会兜底", /const frStuck = frWaitT>3\.2 && frAuth!=="ok"/.test(main));
+ok("主域不再用超时假警报", !/const frStuck = frWaitT>3\.2/.test(main));
 ok("兜底计时不被尺寸重置清掉", /frWaitT\+=dt/.test(main) && /rankEmpty=0; frWaitT=0;/.test(main));
-ok("主域兜底给出去处", /好友成绩还没回来/.test(main));
+ok("只有拒过才弹授权条", /if\(IS_WECHAT && \(frAuth==="deny" \|\| frErr\)\)/.test(main));
+ok("unknown 时不再挂'好友成绩还没回来'", !/fillText\("好友成绩还没回来"/.test(main));
+ok("托管写入失败才提示重传", /upScoreState==="fail"/.test(main));
 ok("子域能取到数据即视为已授权", /m\.type==="frok"\)\{ frErr=""; frAuth="ok"; \}/.test(main));
 ok("未问过时点提示先弹授权再兜设置页", /askFriendAuth\(function\(ok\)\{[\s\S]{0,220}openFriendSetting/.test(main));
 
