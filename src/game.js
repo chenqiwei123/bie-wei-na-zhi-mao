@@ -3810,6 +3810,7 @@ function finishPerform(){
   save.maxLevel=Math.max(save.maxLevel||1,lv+1);
   persist();
   Game.resStars=stars; Game.resGain=gain; Game.resFirst=first; Game.resGift=gift; Game.resCombo=comboBonus;
+  Game.resDouble=false; Game.resDoubleAvail=true;   /* 本关的「鱼骨翻倍」还没领 */
   uploadScore();
   rankSubmit();
   track("lv_clear",{lv:lv,star:stars,sec:sec,first:first?1:0,combo:Game.maxCombo||0});
@@ -3818,8 +3819,41 @@ function finishPerform(){
   CatVoice.play("purr",1);            /* 通关了：它认输，呼噜着蹭你 */
 }
 
-function endMatch(reason){if(Game.mode!=="play") return;
-  Game.mode="over"; Game.overReason=reason; Game.tug=null;
+/* 结算页的「鱼骨翻倍」：本关奖励再给一份，一关只能领一次。
+   广告没出来（error）也照给，宁可多给也别让玩家白看一次。 */
+function claimDouble(){
+  if(Game.resDouble){ toast("这关已经翻倍过了"); return; }
+  if(!Game.resDoubleAvail){ toast("这关没有可翻倍的奖励"); return; }
+  Sfx.step();
+  showRewarded(function(state){
+    if(state==="skip"){ toast("看完整条才给翻倍"); return; }
+    const add=Math.max(10,(Game.resGain||0)|0);
+    save.bones+=add; save.doubleCnt=(save.doubleCnt||0)+1;
+    Game.resDouble=true; Game.resDoubleAvail=false;
+    persist(); cloudSaveSoon(); uploadScore();
+    track("double_bones",{lv:Game.level||1,add:add,ad:state});
+    toast(state==="error"?"广告没出来，这次直接翻倍 · +"+add+" 鱼骨":"鱼骨翻倍 · +"+add);
+  });
+}
+/* 每日签到：连续天数越多给得越多，第 7 天一次给 100。
+   只认本机日期，防重复靠 save.dailyDay；跨天回来才给。 */
+function dayKey(ts){
+  const d=new Date(ts);
+  return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate();
+}
+function dailyGift(){
+  const t=dayKey(Date.now());
+  if(save.dailyDay===t) return 0;
+  const yk=dayKey(Date.now()-86400000);
+  const streak=(save.dailyDay===yk)?clamp((save.dailyStreak||1)+1,1,7):1;
+  const gain=(streak>=7)?100:(30+(streak-1)*5);
+  save.dailyDay=t; save.dailyStreak=streak; save.bones+=gain;
+  persist(); cloudSaveSoon();
+  track("daily_gift",{streak:streak,gain:gain});
+  return gain;
+}
+
+function endMatch(reason){if(Game.mode!=="play") return;  Game.mode="over"; Game.overReason=reason; Game.tug=null;
   Scene="over";
   Native.gcSubmit(save.catches||0);
   uploadScoreSoon();                   /* 没通关也要在好友榜留个位，不然好友永远看不到你 */
@@ -3839,6 +3873,7 @@ function defaultSave(){
     stars:{}, chapterGift:{}, maxLevel:1, level:1, muted:false, places:0, tut:0,
     owned:{cat:["orange"],fish:["fish"],act:[]},
     times:{}, crownWeek:0, voiceOff:{},
+    dailyDay:"", dailyStreak:0, doubleCnt:0,
     plays:0, wins:0, catches:0, bestCombo:0, totalHits:0 };
 }
 function loadSave(){
@@ -5886,15 +5921,22 @@ function drawClear(){
   }
   ctx.restore();
 
-  const bw=w-56, bw3=(bw-16)/3;
+  const bw=w-56, bw4=(bw-24)/4;
   uiBtn(nextMeta?"进入第 "+(lv+1)+" 关":"回到路线",x+28,y+h-110,bw,46,function(){
     Sfx.step();
     if(Game.level>=LEVEL_N){ openMap(); return; }
     startLevel(Game.level+1);
   },true);
-  uiBtn(st<3?"刷三星":"重打本关",x+28,y+h-54,bw3,38,function(){ Sfx.step(); startLevel(Game.level); },false);
-  uiBtn("晒成绩",x+28+bw3+8,y+h-54,bw3,38,function(){ Sfx.step(); shareScore(); },false);
-  uiBtn("路线",x+28+(bw3+8)*2,y+h-54,bw3,38,function(){ Sfx.step(); openMap(); },false);
+  uiBtn(st<3?"刷三星":"重打本关",x+28,y+h-54,bw4,38,function(){ Sfx.step(); startLevel(Game.level); },false);
+  uiBtn("翻倍",x+28+bw4+8,y+h-54,bw4,38,claimDouble,false);
+  uiBtn("晒成绩",x+28+(bw4+8)*2,y+h-54,bw4,38,function(){ Sfx.step(); shareScore(); },false);
+  uiBtn("路线",x+28+(bw4+8)*3,y+h-54,bw4,38,function(){ Sfx.step(); openMap(); },false);
+  /* 翻倍按钮的角标：还能领就亮一个红点，领过划掉 */
+  if(Game.resDoubleAvail&&!Game.resDouble){
+    const dx=x+28+bw4+8+bw4-9, dy=y+h-54+9;
+    ctx.beginPath(); ctx.arc(dx,dy,4.5,0,Math.PI*2);
+    ctx.fillStyle="#E2543F"; ctx.fill();
+  }
 }
 function drawOver(){
   HITS.length=0;
@@ -5949,6 +5991,8 @@ function goHome(){
   Game.fish=[]; Game.deco=[]; Game.decoTimer=.15; Game.tug=null;
   Game.paw.state="rest"; Game.paw.item=null;
   setMood("cold",0);
+  /* 启动时没在首页冒出来的签到提示，回到首页补冒一次 */
+  if(Game.pendDaily){ toast(Game.pendDaily,2.6); Game.pendDaily=""; }
 }
 
 /* ===================== 排行榜：全服榜（在线） + 好友榜 ===================== */
@@ -8037,6 +8081,9 @@ function initPlatform(){
     if(api.onHide) api.onHide(function(){
       backAt=Date.now();
       Game.hidden=true;
+      /* 打到一半切走：直接挂起。iOS 上 rAF 会停，但计时和音效状态容易错位，
+         回来先看「歇一下」再继续，别让玩家回来发现已经输了 */
+      if(Scene==="play"&&Game.mode==="play") Game.paused=true;
       try{ Sfx.duck(true); }catch(e){}
       cloudSavePush();
       track("app_hide",{});
@@ -8045,7 +8092,8 @@ function initPlatform(){
   try{
     if(api.onShow) api.onShow(function(res){
       Game.hidden=false;
-      if(backAt&&Date.now()-backAt>3000) Game.paused=false;
+      /* 只有不在关卡里才清暂停：关卡内的暂停交给玩家自己点「继续抢」 */
+      if(backAt&&Date.now()-backAt>3000&&Scene!=="play") Game.paused=false;
       try{ Sfx.duck(false); }catch(e){}
       /* 分享回流：卡片里带 lv=，点回来直接落那一关（仍然要过资料门禁） */
       const q=(res&&res.query)||{};
@@ -8116,6 +8164,7 @@ function initPlatform(){
 /* ===================== 启动 ===================== */
 function boot(){
   loadSave();
+  const dailyGain=dailyGift();        /* 跨天回来的第一件事：签到发鱼骨 */
   rankInit();      /* 首次启动就生成并记住 uid + 昵称 */
   /* 没拿到微信资料就先别上榜：别让榜上先冒出个"抓鱼小猫123"的占位名 */
   if(!IS_WECHAT || hasWxProfile()) rankSubmit();    /* 顺手同步一次身份/最好成绩，排行榜上先有自己的位置 */
@@ -8167,6 +8216,13 @@ function boot(){
     },420);
   }else if(!save.tut){
     startTut();
+  }
+  /* 签到提示：等首屏/教程/门禁都落定再冒，别盖在弹窗上 */
+  if(dailyGain>0){
+    setTimeout(function(){
+      if(Scene==="home") toast("每日签到 · 连续 "+(save.dailyStreak||1)+" 天 · +"+dailyGain+" 鱼骨",2.6);
+      else Game.pendDaily="每日签到 · 连续 "+(save.dailyStreak||1)+" 天 · +"+dailyGain+" 鱼骨";
+    },1500);
   }
 
   WX.onTouchStart(function(e){
